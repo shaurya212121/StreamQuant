@@ -480,12 +480,12 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
         .order_by(StockNewsSentiment.date.desc())
         .first()
     )
+    current_date_val = datetime.now(timezone.utc).date()
     is_sentiment_stale = False
     if sentiment_record:
         sent_method = getattr(sentiment_record, "method", "finbert")
         sent_date = sentiment_record.date
         sent_date_val = sent_date.date() if hasattr(sent_date, "date") else sent_date
-        current_date_val = datetime.now(timezone.utc).date()
         sent_age_days = (current_date_val - sent_date_val).days if sent_date_val else 0
         if sent_age_days > 3:
             is_sentiment_stale = True

@@ -297,3 +297,18 @@ def test_nan_feature_counts_as_missing():
     features, missing = main.build_feature_frame(make_price(macd=math.nan), model)
     assert features is None
     assert missing == ["macd"]
+
+
+def test_intelligence_queues_missing_sentiment_and_returns_response(api, monkeypatch):
+    client, set_db, _ = api
+    set_db([make_price()])
+    queued = []
+    monkeypatch.setattr(main.run_batch_sentiment, "delay", queued.append)
+
+    response = client.get("/api/stocks/AAPL/intelligence")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "OK"
+    assert data["nlp_sentiment_layer"]["status"] == "PROCESSING_IN_BACKGROUND"
+    assert queued == ["AAPL"]
