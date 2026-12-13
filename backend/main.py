@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from db.database import SessionLocal
 from db.models import StockPrice, StockNewsSentiment, OrderAudit
-from backend.worker import celery_app, run_batch_sentiment, refresh_news_headlines_task
+from backend.worker import REDIS_URL, celery_app, run_batch_sentiment, refresh_news_headlines_task
 from pydantic import BaseModel, Field, field_validator
 from backend.execution import alpaca_executor
 import os
@@ -68,8 +68,7 @@ async def rate_limit_middleware(request: Request, call_next):
 
     response = await call_next(request)
     return response
-# Connect to Redis using environment variable
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
+# Connect to Redis using shared resolution helper (supports REDIS_URL or Upstash REST vars)
 redis_client = redis.from_url(REDIS_URL, socket_timeout=0.5, socket_connect_timeout=0.5)
 
 # In-memory cache to load model files once into RAM instead of reading from disk on every HTTP request

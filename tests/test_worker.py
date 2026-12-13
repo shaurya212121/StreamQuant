@@ -24,6 +24,20 @@ def test_tls_redis_url_verifies_certificates():
     assert settings["redis_backend_use_ssl"]["ssl_cert_reqs"] == ssl.CERT_REQUIRED
 
 
+def test_resolve_redis_url_uses_explicit_or_upstash(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/1")
+    assert worker.resolve_redis_url() == "redis://localhost:6379/1"
+
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("UPSTASH_REDIS_REST_URL", '"https://demo-redis.upstash.io"')
+    monkeypatch.setenv("UPSTASH_REDIS_REST_TOKEN", '"secret_tok"')
+    assert worker.resolve_redis_url() == "rediss://default:secret_tok@demo-redis.upstash.io:6379"
+
+    monkeypatch.delenv("UPSTASH_REDIS_REST_URL", raising=False)
+    monkeypatch.delenv("UPSTASH_REDIS_REST_TOKEN", raising=False)
+    assert worker.resolve_redis_url() == "redis://localhost:6379"
+
+
 # --- backoff schedule ---------------------------------------------------------
 
 @pytest.mark.parametrize("retries, full_delay", [(0, 60), (1, 120), (2, 240), (3, 480), (4, 960)])

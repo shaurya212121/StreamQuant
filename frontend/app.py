@@ -8,19 +8,21 @@ import json
 import sys
 import os
 import html
+from dotenv import load_dotenv
+
+# Ensure project root is in sys.path and load root .env before reading credentials
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+load_dotenv(dotenv_path=ROOT_DIR / ".env")
 
 # Load API key and host configuration
-API_KEY = os.getenv("STREAMQUANT_API_KEY", "")
+API_KEY = os.getenv("STREAMQUANT_API_KEY", "").strip()
 API_HEADERS = {"X-API-KEY": API_KEY} if API_KEY else {}
 
 SERVER_HOST = os.getenv("STREAMQUANT_API_HOST", "http://127.0.0.1:8000")
 API_BASE = f"{SERVER_HOST}/api"
 ALL_TICKERS = ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "TSLA"]
-
-# Ensure project root is in sys.path
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
 
 # ── 1. Page Configuration & Custom CSS ───────────────────────────────
 st.set_page_config(

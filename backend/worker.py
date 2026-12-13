@@ -13,7 +13,23 @@ from dotenv import load_dotenv
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
+
+def resolve_redis_url() -> str:
+    """Resolve Redis connection URI from REDIS_URL or Upstash REST credentials."""
+    explicit = os.getenv("REDIS_URL", "").strip().strip('"').strip("'")
+    if explicit:
+        return explicit
+
+    upstash_url = os.getenv("UPSTASH_REDIS_REST_URL", "").strip().strip('"').strip("'")
+    upstash_token = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip().strip('"').strip("'")
+    if upstash_url and upstash_token:
+        host = upstash_url.replace("https://", "").replace("http://", "").rstrip("/")
+        return f"rediss://default:{upstash_token}@{host}:6379"
+
+    return "redis://localhost:6379"
+
+
+REDIS_URL = resolve_redis_url()
 
 
 def redis_ssl_settings(url: str) -> dict:
@@ -37,6 +53,18 @@ celery_app = Celery(
 
 celery_app.conf.update(
     **redis_ssl_settings(REDIS_URL),
+    # Fail fast when broker or result backend is unreachable instead of stalling FastAPI on .delay()
+    task_publish_retry=False,
+    broker_connection_retry=False,
+    broker_connection_retry_on_startup=False,
+    broker_transport_options={
+        "socket_connect_timeout": 1,
+        "socket_timeout": 1,
+        "retry_on_timeout": False,
+    },
+    result_backend_transport_options={
+        "retry_policy": {"timeout": 1.0, "max_retries": 0},
+    },
     # Daily market-close ingestion (US equities close 4:00 PM New York time, DST-aware)
     timezone="America/New_York",
     enable_utc=True,
