@@ -1,39 +1,47 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowUpRight, Pause, Play, Waves} from 'lucide-react';
-import {companies,symbols,type Symbol} from './data';
 import '@fontsource/inter/latin-400.css';
-import '@fontsource/inter/latin-600.css';
-import '@fontsource/inter/latin-700.css';
-import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/newsreader/latin-400.css';
 import './landing.css';
 
-function OpeningScene(){
-  const player=useRef<HTMLVideoElement>(null);
-  const [playing,setPlaying]=useState(false);
-  const [failed,setFailed]=useState(false);
-  useEffect(()=>{
-    const video=player.current, preference=matchMedia('(prefers-reduced-motion: reduce)');
-    if(!video)return;
-    if(!preference.matches)void video.play().catch(()=>{});
-    const stop=()=>{if(preference.matches)video.pause();};
-    preference.addEventListener('change',stop);
-    return ()=>preference.removeEventListener('change',stop);
-  },[]);
-  return <><div className="opening-scene"><video className="opening-film" ref={player} src="/streamquant-opening.mp4" muted playsInline preload="auto" aria-label="Illustrative market animation" onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>setFailed(true)}/></div>
-    {!failed&&<button className="motion-button" onClick={()=>{const video=player.current;if(!video)return;if(playing)video.pause();else void video.play().catch(()=>{});}}>{playing?<Pause size={15}/>:<Play size={15}/>} {playing?'Pause intro':'Play intro'}</button>}</>;
-}
+const intro='/streamquant-opening.mp4';
+const research='/research.html?ticker=AAPL';
+
 function Landing(){
-  const [ticker,setTicker]=useState<Symbol>('AAPL');
-  const research='/research.html?ticker='+ticker;
-  return <div className="landing">
-    <header className="landing-top"><a href="/" className="wordmark"><Waves/>StreamQuant</a><nav aria-label="Workspaces"><a href={research}>Research</a></nav></header>
-    <main><section className="hero" aria-labelledby="title"><OpeningScene/>
-      <div className="hero-content"><p className="kicker">Next-session stock predictions · {companies[ticker][0]}</p>
-      <div className="hero-actions"><a className="primary" href={research}>View {ticker} prediction <ArrowUpRight size={17}/></a></div></div>
-      <p className="scene-label">Illustrative candlestick study</p>
-    </section><section className="universe" aria-label="Market overview"><header><h2>Market overview</h2><span>NASDAQ / 6 instruments</span></header>
-    <div className="universe-list">{symbols.map(t=><button key={t} aria-pressed={ticker===t} onClick={()=>setTicker(t)}><strong>{t}</strong><small>{companies[t][0]}</small></button>)}</div></section>
-    </main></div>;
+  const backdrop=useRef<HTMLVideoElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const player=useRef<HTMLVideoElement>(null);
+  useEffect(()=>{
+    const video=backdrop.current;
+    const preference=matchMedia("(prefers-reduced-motion: reduce)");
+    const sync=()=>{if(preference.matches)video?.pause();else if(video?.paused)void video.play().catch(()=>{});};
+    sync();
+    preference.addEventListener("change",sync);
+    const enter=(event:KeyboardEvent)=>{
+      if(event.key==='Enter'&&event.target===document.body&&!dialog.current?.open)location.assign(research);
+    };
+    window.addEventListener('keydown',enter);
+    return ()=>{window.removeEventListener('keydown',enter);preference.removeEventListener('change',sync);};
+  },[]);
+  function expand(){
+    dialog.current?.showModal();
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)void player.current?.play().catch(()=>{});
+  }
+  return <main className="start">
+    <button className="start-film" aria-label="Expand intro" onClick={expand}>
+      <video ref={backdrop} src={intro} muted playsInline preload="auto" aria-hidden="true"/>
+      <span>Expand intro ↗</span>
+    </button>
+    <div className="start-copy">
+      <h1>StreamQuant</h1>
+      <p>Next-session stock signals</p>
+      <a href={research}>Enter StreamQuant <kbd>↵</kbd></a>
+    </div>
+    <dialog ref={dialog} aria-label="StreamQuant intro" onClose={()=>player.current?.pause()}>
+      <form method="dialog"><button>Close</button></form>
+      <video ref={player} src={intro} muted playsInline preload="auto" aria-label="Illustrative market animation"/>
+      <a href={research}>Enter StreamQuant <kbd>↵</kbd></a>
+    </dialog>
+  </main>;
 }
 createRoot(document.getElementById('root')!).render(<Landing/>);
