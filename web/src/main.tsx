@@ -161,10 +161,10 @@ function App(){
 
   const metrics=current?.backtest?.metrics;
   const pending=intel?.nlp_sentiment_layer.status==='PROCESSING_IN_BACKGROUND';
-  const priceDay=intel?.as_of_date??latest?.date;
+  const priceDay=latest?.date??intel?.as_of_date;
   const stale=mode==='live'&&!!priceDay&&Date.now()-new Date(priceDay+'T00:00:00Z').getTime()>7*86400000;
   return <>
-    <header className="topbar"><a href="/" className="brand" aria-label="StreamQuant home">StreamQuant</a><div className="source-toggle"><select aria-label="Data source" value={mode} onChange={e=>changeMode(e.target.value as 'demo'|'live')}><option value="demo">Demo data</option><option value="live">Live API</option></select></div></header>
+    <header className="topbar"><a href="/" className="brand" aria-label="StreamQuant home">StreamQuant</a><div className="source-toggle"><select aria-label="Data source" value={mode} onChange={e=>changeMode(e.target.value as 'demo'|'live')}><option value="demo">Demo data</option><option value="live">Backend daily data</option></select></div></header>
     <div className="layout">
       <aside className="sidebar">
         <div className="rail-head">Watchlist</div>
@@ -180,7 +180,7 @@ function App(){
       <main>
         <section className="instrument">
           <div className="instrument-title"><div className="instrument-meta">{ticker} <span>/</span> NASDAQ <span>/</span> {sector}</div><h1>{name}</h1></div>
-          <div className="instrument-price"><strong>{usd(latest?.close??intel?.latest_close)}</strong><span className={change==null?'':change>=0?'positive':'negative'}>{change!=null&&(change>=0?<ArrowUpRight size={15}/>:<ArrowDownRight size={15}/>)}{pct(change)}</span><small className={stale?'warning':''}>{stale?'Stale bar · ':''}As of {date(priceDay,true)}</small></div>
+          <div className="instrument-price"><strong>{usd(latest?.close??intel?.latest_close)}</strong><span className={change==null?'':change>=0?'positive':'negative'}>{change!=null&&(change>=0?<ArrowUpRight size={15}/>:<ArrowDownRight size={15}/>)}{pct(change)}</span><small className={stale?'warning':''}>{stale?'Stale bar · ':''}Daily close · {date(priceDay,true)}</small></div>
         </section>
         <PredictionFlow key={ticker+mode} ticker={ticker} intel={intel} demo={mode==="demo"} failed={!!current?.intelError}/>
         {mode==='live'&&current?.intelError&&<div className="fallback-banner"><span>The live signal is unavailable. Check the FastAPI connection or switch to demo data.</span><button onClick={()=>changeMode('demo')}>Switch to Demo data</button></div>}
@@ -211,7 +211,7 @@ function App(){
             <p className="method">Approach-level backtest (not the served model). The short test window does not establish that excess returns differ from zero. Direction-based simulation using daily bars. The recorded strategy applies the previous signal to close-to-close returns. Transaction cost assumption: {typeof metrics.slippage_pct==='number'?(metrics.slippage_pct*100).toFixed(2)+'% per position change':'see source metrics'}.</p>
           </>}
         </section>}
-        <footer>{mode==='demo'?'Illustrative prices and signals. Backtests use saved repository results.':'Data supplied by the StreamQuant FastAPI service.'}<span>StreamQuant Research</span></footer>
+        <footer>{mode==='demo'?'Illustrative prices and signals. Backtests use saved repository results.':'Daily bars from the StreamQuant backend. Prices update after the market closes.'}<span>StreamQuant Research</span></footer>
       </main>
     </div>
   </>;

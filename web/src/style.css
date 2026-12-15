@@ -92,3 +92,31 @@ footer{display:flex;justify-content:space-between;gap:10px;padding-inline:0}.emp
 .replay{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 5px 12px;color:var(--muted);font:11px var(--mono)}
 .chart-wrap:has(.replay) .demo-mark{top:auto;bottom:24px}
 @media(max-width:700px){.ticker{grid-template-columns:minmax(0,1fr) 23px}.ticker-quote{grid-column:1/-1}.sparkline{grid-column:2;grid-row:1}.ticker-name{grid-column:1;grid-row:1}.forecast-copy{padding-right:0}.signal-detail-button{position:static;margin-bottom:10px}}
+
+/* A quiet lime trail behind the instrument header and opening signal. */
+.layout > main{position:relative;isolation:isolate}
+.layout > main::before{
+  content:"";
+  position:absolute;
+  z-index:-1;
+  inset:0 0 auto;
+  height:400px;
+  pointer-events:none;
+  background:
+    radial-gradient(ellipse at 79% -80%,transparent 67%,#9bbb3924 69%,#b5e74a45 70%,#75962615 72%,transparent 75%),
+    radial-gradient(ellipse at 78% -71%,transparent 77%,#9cbd3820 79%,#b2da401e 81%,transparent 85%),
+    radial-gradient(ellipse at 74% 13%,#29391680,transparent 70%);
+  mask-image:linear-gradient(to bottom,#000 4%,#000 45%,transparent 100%);
+}
+@media(max-width:700px){.layout > main::before{height:310px;opacity:.8}}
+
+@media (prefers-reduced-motion: no-preference) {
+  .layout > main::before {
+    background-repeat: no-repeat;
+    animation: research-trail-drift 7s ease-in-out 7s infinite alternate;
+  }
+}
+@keyframes research-trail-drift {
+  from { background-position: 0 0, 0 0, 0 0; }
+  to { background-position: 16px 8px, 10px 4px, 0 0; }
+}

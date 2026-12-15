@@ -21,7 +21,7 @@ export function PredictionFlow({ticker,intel,demo,failed}:Props){
       <p>Historical hit rate for the served model is unavailable.</p>
     </dialog>
     <div className="forecast-copy">
-    <p className="eyebrow">{demo?'Demo signal':'Next-session signal'}</p>
+    <p className="eyebrow">{demo?'Demo signal':'Next-session signal'}{!demo&&intel?.as_of_date&&<> · Based on {intel.as_of_date} close</>}</p>
     {direction?<h2>{ticker} leans {direction}{confidence!=null&&<> <span className="signal-number">({confidence.toFixed(2)}%)</span></>}.</h2>
       :failed||intel?<h2>{ticker} signal unavailable.</h2>:<div className="skeleton signal-skeleton" role="status" aria-label="Loading signal"/>}
     <p>Model confidence describes this call. Historical hit rate for the served model is unavailable.</p>

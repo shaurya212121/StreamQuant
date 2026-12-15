@@ -35,12 +35,12 @@ function Landing(){
     <div className="start-copy">
       <h1>StreamQuant</h1>
       <p>Next-session stock signals</p>
-      <a href={research}>Enter StreamQuant <kbd>↵</kbd></a>
+      <div className="start-entry"><span className="entry-trail" aria-hidden="true"/><a href={research}>Enter Research <kbd aria-hidden="true">↵</kbd></a></div>
     </div>
     <dialog ref={dialog} aria-label="StreamQuant intro" onClose={()=>player.current?.pause()}>
       <form method="dialog"><button>Close</button></form>
       <video ref={player} src={intro} muted playsInline preload="auto" aria-label="Illustrative market animation"/>
-      <a href={research}>Enter StreamQuant <kbd>↵</kbd></a>
+      <a href={research}>Enter Research <kbd aria-hidden="true">↵</kbd></a>
     </dialog>
   </main>;
 }
