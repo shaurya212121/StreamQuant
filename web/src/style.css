@@ -109,14 +109,3 @@ footer{display:flex;justify-content:space-between;gap:10px;padding-inline:0}.emp
   mask-image:linear-gradient(to bottom,#000 4%,#000 45%,transparent 100%);
 }
 @media(max-width:700px){.layout > main::before{height:310px;opacity:.8}}
-
-@media (prefers-reduced-motion: no-preference) {
-  .layout > main::before {
-    background-repeat: no-repeat;
-    animation: research-trail-drift 7s ease-in-out 7s infinite alternate;
-  }
-}
-@keyframes research-trail-drift {
-  from { background-position: 0 0, 0 0, 0 0; }
-  to { background-position: 16px 8px, 10px 4px, 0 0; }
-}
