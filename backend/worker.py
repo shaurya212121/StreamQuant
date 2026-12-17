@@ -2,10 +2,15 @@ from celery import Celery
 from celery.schedules import crontab
 import sys
 import time
-import ssl  
+import os
+import ssl
+from dotenv import load_dotenv
 from pathlib import Path
 
-REDIS_URL = "rediss://REDACTED.invalid"# keep your existing value (better: read it from an env var)
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+REDIS_URL = os.getenv("REDIS_URL") or "redis://localhost:6379/0"
+redis_tls = {"ssl_cert_reqs": ssl.CERT_REQUIRED} if REDIS_URL.startswith("rediss://") else None
+
 
 celery_app = Celery(
     "streamquant_worker",
@@ -13,8 +18,7 @@ celery_app = Celery(
     backend=REDIS_URL
 )
 celery_app.conf.update(
-    broker_use_ssl={'ssl_cert_reqs': ssl.CERT_NONE},
-    redis_backend_use_ssl={'ssl_cert_reqs': ssl.CERT_NONE},
+    **({"broker_use_ssl": redis_tls, "redis_backend_use_ssl": redis_tls} if redis_tls else {}),
     # Daily market-close ingestion (US equities close 4:00 PM New York time, DST-aware)
     timezone="America/New_York",
     enable_utc=True,

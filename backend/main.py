@@ -6,7 +6,7 @@ from backend.worker import run_heavy_ml_model
 import xgboost as xgb
 import pandas as pd
 from celery.result import AsyncResult
-from backend.worker import celery_app
+from backend.worker import REDIS_URL, celery_app
 import redis 
 import json
 
@@ -17,9 +17,7 @@ from backend.worker import run_heavy_ml_model
 
 app = FastAPI(title="StreamQuant API", version="1.0")
 
-# Connect to your live Upstash Redis for caching
-REDIS_URL = "rediss://REDACTED.invalid"
-redis_client = redis.Redis.from_url(REDIS_URL, ssl_cert_reqs=None)
+redis_client = redis.Redis.from_url(REDIS_URL)
 
 def get_db():
     db = SessionLocal()
