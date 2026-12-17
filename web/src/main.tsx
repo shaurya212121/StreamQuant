@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowDownRight, ArrowUpRight, CircleHelp, CandlestickChart, Search, X } from 'lucide-react';
-import { companies, demo, read, symbols, type Backtest, type Bar, type Intelligence, type Overview, type Symbol } from './data';
+import { companies, demo, HAS_API_CONFIG, read, symbols, type Backtest, type Bar, type Intelligence, type Overview, type Symbol } from './data';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/newsreader/latin-400.css';
 import '@fontsource/inter/latin-600.css';
@@ -112,7 +112,12 @@ function App(){
   const [range,setRange]=useState(60);
   const [chartStyle,setChartStyle]=useState<'candles'|'line'>('candles');
   const [query,setQuery]=useState('');
-  const [mode,setMode]=useState<'demo'|'live'>(new URLSearchParams(location.search).get('data')==='demo'?'demo':'live');
+  const [mode,setMode]=useState<'demo'|'live'>(()=>{
+    const param=new URLSearchParams(location.search).get('data');
+    if(param==='demo') return 'demo';
+    if(param==='live') return 'live';
+    return HAS_API_CONFIG?'live':'demo';
+  });
   const [overview,setOverview]=useState<Overview[]>([]);
   const [stock,setStock]=useState<{ticker:Symbol;bars?:Bar[];intel?:Intelligence;backtest?:Backtest;historyError?:boolean;intelError?:boolean;backtestError?:boolean}>();
   const fixture=useMemo(()=>demo(ticker),[ticker]);

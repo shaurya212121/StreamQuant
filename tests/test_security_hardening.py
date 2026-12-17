@@ -1,0 +1,86 @@
+from unittest.mock import MagicMock, patch
+from fastapi.testclient import TestClient
+
+from backend import main
+
+client = TestClient(main.app)
+
+
+def test_unsupported_ticker_rejected_across_all_routes():
+    bad_tickers = ["FAKE", "..\\secret", "AAPL2"]
+    for bad in bad_tickers:
+        assert client.get(f"/api/stocks/{bad}").status_code in (400, 404)
+        assert client.get(f"/api/stocks/{bad}/prediction").status_code in (400, 404)
+        assert client.get(f"/api/stocks/{bad}/intelligence").status_code in (400, 404)
+        assert client.get(f"/api/stocks/{bad}/backtest").status_code in (400, 404)
+        assert client.get(f"/api/sentiment/{bad}").status_code in (400, 404)
+        assert client.get(f"/api/news/headlines?ticker={bad}").status_code == 400
+
+    # Explicit non-traversal unsupported ticker must be 400 everywhere
+    assert client.get("/api/stocks/FAKE").status_code == 400
+    assert client.get("/api/stocks/FAKE/prediction").status_code == 400
+    assert client.get("/api/stocks/FAKE/intelligence").status_code == 400
+    assert client.get("/api/stocks/FAKE/backtest").status_code == 400
+    assert client.get("/api/sentiment/FAKE").status_code == 400
+
+
+def test_rate_limiter_uses_x_forwarded_for_and_read_write_limits(monkeypatch):
+    counts = {}
+
+    class FakePipe:
+        def __init__(self):
+            self.keys = []
+
+        def incr(self, key):
+            self.keys.append(key)
+
+        def ttl(self, key):
+            self.keys.append(key)
+
+        def execute(self):
+            key = self.keys[0]
+            counts[key] = counts.get(key, 0) + 1
+            return counts[key], 60
+
+    fake_redis = MagicMock()
+    fake_redis.pipeline.side_effect = lambda: FakePipe()
+    monkeypatch.setattr(main, "redis_client", fake_redis)
+    monkeypatch.setattr(main, "RATE_LIMIT_MAX_REQUESTS", 2)
+
+    # Same client IP via X-Forwarded-For hits 429 on 3rd read
+    headers_a = {"X-Forwarded-For": "203.0.113.10, 10.0.0.1"}
+    assert client.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
+    assert client.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
+    res_429 = client.get("/api/stocks/AAPL/backtest", headers=headers_a)
+    assert res_429.status_code == 429
+
+    # Different client IP behind the same proxy still has its own bucket
+    headers_b = {"X-Forwarded-For": "198.51.100.25, 10.0.0.1"}
+    assert client.get("/api/stocks/AAPL/backtest", headers=headers_b).status_code in (200, 404)
+
+
+def test_cors_allows_configured_origin_and_options_not_rate_limited():
+    origin = main.CORS_ORIGINS[0]
+    res = client.options(
+        "/api/stocks/AAPL/backtest",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers.get("access-control-allow-origin") == origin
+
+
+@patch("backend.main.refresh_news_headlines_task.delay")
+@patch("backend.main.redis_client")
+def test_headlines_cache_miss_does_not_scrape_synchronously(mock_redis, mock_delay):
+    mock_redis.get.return_value = None
+    mock_redis.set.return_value = True
+
+    res = client.get("/api/news/headlines?ticker=AAPL&limit=5")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "WARMING_UP"
+    assert data["headlines"] == []
+    mock_delay.assert_called_once_with("AAPL", 5)

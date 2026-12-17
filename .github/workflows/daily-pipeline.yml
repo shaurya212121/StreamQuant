@@ -1,0 +1,35 @@
+name: StreamQuant Daily Ingestion & Sentiment
+
+on:
+  schedule:
+    # Run Mon-Fri at 21:25 UTC (after US market close, covers EST/EDT)
+    - cron: "25 21 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  daily-pipeline:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.DATABASE_URL != '' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements-*.txt
+
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-worker.txt
+
+      - name: Run daily price ingestion and FinBERT sentiment
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python -c "from backend.data_engine import run_daily_pipeline; print(run_daily_pipeline())"
+          python ml_models/sentiment.py AAPL MSFT GOOGL AMZN NVDA TSLA

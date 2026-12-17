@@ -18,8 +18,19 @@ export type Intelligence = {
   nlp_sentiment_layer:{status:string;method:string;sentiment_score:number;headline_count:number;is_stale:boolean};
 };
 export type Backtest = {metrics:Record<string,number|string>;equity_curve:{date:string;strategy_equity:number;buyhold_equity:number}[]};
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').trim().replace(/\/+$/, '');
+export const HAS_API_CONFIG = Boolean(API_BASE) || import.meta.env.DEV;
+export const healthUrl = API_BASE ? `${API_BASE}/` : (import.meta.env.DEV ? '/backend-health' : '');
+export const docsUrl = API_BASE ? `${API_BASE}/docs` : (import.meta.env.DEV ? '/backend-docs' : '');
+export function resolveUrl(path: string): string {
+  if (!API_BASE) return path;
+  if (path === '/backend-health') return `${API_BASE}/`;
+  if (path === '/backend-docs') return `${API_BASE}/docs`;
+  if (path.startsWith('/api/')) return `${API_BASE}${path}`;
+  return path;
+}
 export async function read<T>(path:string, signal:AbortSignal):Promise<T> {
-  const response=await fetch(path,{signal});
+  const response=await fetch(resolveUrl(path),{signal});
   if(!response.ok) throw new Error('Request failed ('+response.status+')');
   return response.json() as Promise<T>;
 }

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ArrowDown,ArrowUpRight} from 'lucide-react';
-import {companies,read,symbols,demo,type Bar,type Backtest,type Intelligence,type Symbol} from './data';
+import {companies,docsUrl,HAS_API_CONFIG,healthUrl,read,symbols,demo,type Bar,type Backtest,type Intelligence,type Symbol} from './data';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-600.css';
 import '@fontsource/newsreader/latin-400.css';
@@ -41,8 +41,15 @@ function Landing(){
   },[]);
   useEffect(()=>{
     const request=new AbortController();
-    read<{status:string}>('/backend-health',request.signal).then(data=>{if(!request.signal.aborted)setHealthy(data.status==='Online');}).catch(()=>{});
+    if(healthUrl){
+      read<{status:string}>(healthUrl,request.signal).then(data=>{if(!request.signal.aborted)setHealthy(data.status==='Online');}).catch(()=>{});
+    }
     read<Record<string,Backtest>>('/backtests.json',request.signal).then(setMetrics).catch(()=>{});
+    if(!HAS_API_CONFIG){
+      const demoStocks=Object.fromEntries(symbols.map(symbol=>[symbol,{...demo(symbol),demo:true}])) as Partial<Record<Symbol,StockPreview>>;
+      setStocks(demoStocks);
+      return ()=>request.abort();
+    }
     for(const symbol of symbols){
       const path=`/api/stocks/${symbol}`;
       Promise.all([read<Intelligence>(path+'/intelligence',request.signal),read<{data:Bar[]}>(path+'?limit=270',request.signal)])
@@ -81,7 +88,7 @@ function Landing(){
   return <>
     <header className="masthead">
       <a className="brand" href="/"><Mark/>StreamQuant</a>
-      <nav aria-label="Main navigation"><a href="#outlook">Signals</a><a href="#method">How it works</a><a href={research+'&view=backtest'}>Backtest</a><a href="/backend-docs">Docs</a></nav>
+      <nav aria-label="Main navigation"><a href="#outlook">Signals</a><a href="#method">How it works</a><a href={research+'&view=backtest'}>Backtest</a>{docsUrl&&<a href={docsUrl} target={docsUrl.startsWith('http')?'_blank':undefined} rel={docsUrl.startsWith('http')?'noreferrer':undefined}>Docs</a>}</nav>
       <div className="nav-actions">{healthy&&<span className="health">API online</span>}<a className="primary" href={research}>Enter dashboard <ArrowUpRight size={15}/></a></div>
     </header>
     <main className="landing-story">

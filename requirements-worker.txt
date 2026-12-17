@@ -1,0 +1,6 @@
+# StreamQuant Background Worker & Daily Cron Dependencies (includes FinBERT / PyTorch)
+# =====================================================================================
+-r requirements-api.txt
+
+torch>=2.1.0
+transformers>=4.36.0
