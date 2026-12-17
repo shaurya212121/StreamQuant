@@ -201,6 +201,7 @@ class TestExecutionEngineGuards:
             "last_equity": 100000.0,
             "buying_power": 200000.0
         })
+        mock_engine.get_latest_market_price = MagicMock(return_value=150.0)
         res = mock_engine.execute_trade_signal(symbol="AAPL", signal="STRONG BUY", qty=5.5, sizing_mode="manual")
         assert res["success"] is False
         assert "positive whole integer" in res["error"]
