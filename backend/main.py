@@ -14,6 +14,7 @@ import math
 import secrets
 from datetime import datetime, timezone
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from db.database import SessionLocal
 from db.models import StockPrice, StockNewsSentiment, OrderAudit
@@ -33,16 +34,26 @@ app = FastAPI(title="StreamQuant API", version="1.0")
 SUPPORTED_TICKERS = ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "TSLA"]
 
 # --- DISTRIBUTED RATE LIMITER (Atomic Redis Fixed Window Counter) ---
-RATE_LIMIT_MAX_REQUESTS = 30  # Max requests allowed
+RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "180"))  # Read requests/min per client IP
+RATE_LIMIT_WRITE_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_WRITE_MAX_REQUESTS", "30"))  # Write requests/min per client IP
 RATE_LIMIT_WINDOW_SECONDS = 60  # Time window (1 minute)
+
+
+def _get_client_ip(request: Request) -> str:
+    """Use the ASGI client address after Uvicorn's trusted proxy processing."""
+    return request.client.host if request.client else "unknown"
+
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    # Protect API and trading endpoints from broker rate-limit exhaustion
+    # Protect API and trading endpoints from burst/broker exhaustion while supporting high-frequency cached reads
     exempt_paths = {"/", "/docs", "/redoc", "/openapi.json"}
-    if request.url.path not in exempt_paths:
-        client_ip = request.client.host if request.client else "unknown"
-        rate_key = f"rate_limit:{client_ip}"
+    if request.method != "OPTIONS" and request.url.path not in exempt_paths:
+        client_ip = _get_client_ip(request)
+        is_write = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        limit = RATE_LIMIT_WRITE_MAX_REQUESTS if is_write else RATE_LIMIT_MAX_REQUESTS
+        bucket = "write" if is_write else "read"
+        rate_key = f"rate_limit:{bucket}:{client_ip}"
 
         try:
             # Atomic pipeline increment and TTL inspection
@@ -54,12 +65,12 @@ async def rate_limit_middleware(request: Request, call_next):
                 redis_client.expire(rate_key, RATE_LIMIT_WINDOW_SECONDS)
                 ttl = RATE_LIMIT_WINDOW_SECONDS
 
-            if requests_count > RATE_LIMIT_MAX_REQUESTS:
+            if requests_count > limit:
                 return JSONResponse(
                     status_code=429,
                     content={
                         "error": "Too Many Requests",
-                        "message": f"Rate limit exceeded (30 req/min). Try again in {max(1, ttl)} seconds."
+                        "message": f"Rate limit exceeded ({limit} req/min). Try again in {max(1, ttl)} seconds."
                     }
                 )
         except Exception:
@@ -68,6 +79,29 @@ async def rate_limit_middleware(request: Request, call_next):
 
     response = await call_next(request)
     return response
+
+
+# Register CORS after rate_limit_middleware so CORS headers apply even to 429/4xx responses
+_raw_cors_origins = os.getenv("CORS_ALLOW_ORIGINS", "").strip()
+if _raw_cors_origins:
+    CORS_ORIGINS = [origin.strip().rstrip("/") for origin in _raw_cors_origins.split(",") if origin.strip()]
+else:
+    CORS_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "http://localhost:8501",
+        "http://127.0.0.1:8501",
+    ]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-KEY"],
+)
 # Connect to Redis using shared resolution helper (supports REDIS_URL or Upstash REST vars)
 redis_client = redis.from_url(REDIS_URL, socket_timeout=0.5, socket_connect_timeout=0.5)
 
@@ -95,6 +129,17 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def validate_supported_ticker(ticker: str) -> str:
+    """Restrict ticker parameters to SUPPORTED_TICKERS to block arbitrary paths/tasks."""
+    clean = ticker.strip().upper()
+    if clean not in SUPPORTED_TICKERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported ticker '{ticker}'. Supported: {', '.join(SUPPORTED_TICKERS)}"
+        )
+    return clean
 
 
 def verify_api_key(x_api_key: Optional[str] = Header(None)):
@@ -209,9 +254,10 @@ def health_check():
 
 @app.get("/api/stocks/{ticker}")
 def get_stock_data(ticker: str, limit: int = Query(30, ge=1, le=500), db: Session = Depends(get_db)):
+    ticker = validate_supported_ticker(ticker)
     records = (
         db.query(StockPrice)
-        .filter(StockPrice.ticker == ticker.upper())
+        .filter(StockPrice.ticker == ticker)
         .order_by(StockPrice.date.desc())
         .limit(limit)
         .all()
@@ -223,7 +269,7 @@ def get_stock_data(ticker: str, limit: int = Query(30, ge=1, le=500), db: Sessio
             detail=f"No data found in the database for ticker {ticker}."
         )
 
-    return {"ticker": ticker.upper(), "data": records}
+    return {"ticker": ticker, "data": records}
 
 # FLAW #11 FIX: Non-blocking DB lookup for FinBERT Sentiment
 @app.get("/api/sentiment/{ticker}")
@@ -232,7 +278,7 @@ def get_stock_sentiment(ticker: str, db: Session = Depends(get_db)):
     Fast, non-blocking DB lookup. Returns pre-computed FinBERT sentiment in ~2ms.
     Replaces the previous architecture where ML inference blocked the web request.
     """
-    ticker = ticker.upper()
+    ticker = validate_supported_ticker(ticker)
     
     # Query the pre-calculated result written by the background Celery worker
     record = (
@@ -267,12 +313,7 @@ def get_stock_sentiment(ticker: str, db: Session = Depends(get_db)):
 @app.post("/api/sentiment/{ticker}/refresh", dependencies=[Depends(verify_api_key)])
 def refresh_stock_sentiment(ticker: str):
     """Manually push a symbol to the Celery queue for an out-of-cycle ML sentiment update."""
-    clean = ticker.strip().upper()
-    if clean not in SUPPORTED_TICKERS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported ticker '{ticker}'. Supported: {', '.join(SUPPORTED_TICKERS)}"
-        )
+    clean = validate_supported_ticker(ticker)
     task = run_batch_sentiment.delay(clean)
     return {
         "message": f"Background sentiment analysis triggered for {clean}.",
@@ -283,7 +324,7 @@ def refresh_stock_sentiment(ticker: str):
 
 @app.get("/api/stocks/{ticker}/prediction")
 def get_stock_prediction(ticker: str, db: Session = Depends(get_db)):
-    ticker = ticker.upper()
+    ticker = validate_supported_ticker(ticker)
     cache_key = f"prediction:{ticker}"
 
     try:
@@ -395,7 +436,7 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
     anomaly alerts, and FinBERT news sentiment into a single unified payload.
     Used by both the GET /intelligence API route and POST /execute-trade validation.
     """
-    ticker = ticker.upper()
+    ticker = validate_supported_ticker(ticker)
     cache_key = f"intelligence:{ticker}"
 
     # 1. Check Upstash Redis Cache First (< 10ms response)
@@ -725,11 +766,13 @@ def get_backtest_results(ticker: str):
     Return pre-computed out-of-sample backtest metrics and equity curve
     data for the given ticker. Data is generated by ml_models/backtest.py.
     """
-    ticker = ticker.upper()
-    results_dir = Path(__file__).resolve().parent.parent / "ml_models" / "backtest_results"
+    ticker = validate_supported_ticker(ticker)
+    results_dir = (Path(__file__).resolve().parent.parent / "ml_models" / "backtest_results").resolve()
 
     # Load metrics JSON
-    metrics_path = results_dir / f"{ticker}_backtest_metrics.json"
+    metrics_path = (results_dir / f"{ticker}_backtest_metrics.json").resolve()
+    if not metrics_path.is_relative_to(results_dir):
+        raise HTTPException(status_code=400, detail="Invalid ticker path.")
     if not metrics_path.exists():
         raise HTTPException(
             status_code=404,
@@ -740,9 +783,9 @@ def get_backtest_results(ticker: str):
         metrics = json.load(f)
 
     # Load equity curve CSV
-    curve_path = results_dir / f"{ticker}_equity_curve.csv"
+    curve_path = (results_dir / f"{ticker}_equity_curve.csv").resolve()
     equity_curve = []
-    if curve_path.exists():
+    if curve_path.is_relative_to(results_dir) and curve_path.exists():
         import csv
         with open(curve_path, "r") as f:
             reader = csv.DictReader(f)
@@ -785,7 +828,7 @@ def get_market_overview(db: Session = Depends(get_db)):
             overview_list.append(_overview_row(sym, db))
         except Exception as e:
             print(f"[OVERVIEW ERROR] {sym}: {e}")
-            overview_list.append(_unavailable_overview_row(sym, f"Unexpected error: {e}"))
+            overview_list.append(_unavailable_overview_row(sym, "Unexpected error while computing market overview"))
 
     # Only cache a fully available grid, so it recovers as soon as data or models are back
     if all(row["status"] == "OK" for row in overview_list):
@@ -934,9 +977,10 @@ def _overview_row(sym: str, db: Session) -> dict:
 def get_news_headlines(ticker: Optional[str] = None, limit: int = Query(5, ge=1, le=20)):
     """
     Returns latest news headlines scored with FinBERT sentiment.
-    Non-blocking: reads directly from Redis cache and triggers asynchronous Celery refresh.
+    Non-blocking: reads directly from Redis cache and triggers asynchronous Celery refresh
+    behind a cooldown without running synchronous external fetches on public cache misses.
     """
-    clean_ticker = ticker.upper() if ticker else None
+    clean_ticker = validate_supported_ticker(ticker) if ticker else None
     cache_key = f"headlines_sentiment_{clean_ticker or 'ALL'}_{limit}"
 
     try:
@@ -946,57 +990,43 @@ def get_news_headlines(ticker: Optional[str] = None, limit: int = Query(5, ge=1,
     except Exception:
         pass
 
-    # Trigger asynchronous background processing so web request is never blocked
+    # Trigger asynchronous background refresh at most once per cooldown window
+    cooldown_key = f"headlines_refresh_cooldown:{clean_ticker or 'ALL'}:{limit}"
+    should_enqueue = True
     try:
-        refresh_news_headlines_task.delay(clean_ticker, limit)
-    except Exception as e:
-        print(f"[HEADLINES] Celery background refresh trigger notice: {e}")
+        should_enqueue = bool(redis_client.set(cooldown_key, "1", nx=True, ex=120))
+    except Exception:
+        should_enqueue = False
 
-    # Fast non-blocking fallback if cache is cold
-    from ml_models.sentiment import fetch_headlines, _lexicon_analyze
-    tickers_to_check = [clean_ticker] if clean_ticker else SUPPORTED_TICKERS
-    all_headlines = []
-    for sym in tickers_to_check:
+    if should_enqueue:
         try:
-            sample_limit = limit if clean_ticker else max(2, (limit // len(tickers_to_check)) + 1)
-            hl = fetch_headlines(sym, limit=sample_limit)
-            for h in hl:
-                all_headlines.append({"ticker": sym, "text": h})
-        except Exception:
-            pass
+            refresh_news_headlines_task.delay(clean_ticker, limit)
+        except Exception as e:
+            print(f"[HEADLINES] Celery background refresh trigger notice: {e}")
 
-    unique_items = []
-    seen = set()
-    for item in all_headlines:
-        clean_text = item["text"].strip()
-        if clean_text not in seen:
-            seen.add(clean_text)
-            unique_items.append(item)
-        if len(unique_items) >= limit:
-            break
-
-    headlines_payload = []
-    for item in unique_items:
-        s = _lexicon_analyze(item["text"])
-        score = round(float(s.score), 3)
-        badge = "POSITIVE" if score > 0.15 else "NEGATIVE" if score < -0.15 else "NEUTRAL"
-        color = "green" if score > 0.15 else "red" if score < -0.15 else "gray"
-        headlines_payload.append({
-            "ticker": item["ticker"],
-            "headline": item["text"],
-            "sentiment_score": score,
-            "sentiment_label": badge,
-            "badge_color": color,
-            "positive_prob": round(float(s.positive), 3),
-            "negative_prob": round(float(s.negative), 3),
-            "neutral_prob": round(float(s.neutral), 3),
-            "method": "lexicon_fallback"
-        })
-
-    payload = {
+    return {
         "ticker": clean_ticker or "ALL",
-        "count": len(headlines_payload),
-        "headlines": headlines_payload[:limit]
+        "status": "WARMING_UP",
+        "count": 0,
+        "headlines": []
     }
-    return payload
 
+
+@app.get("/api/stocks/{ticker}/risk")
+def get_risk(ticker: str, db: Session = Depends(get_db)):
+    """Forecast the session following the latest aligned close."""
+    from sqlalchemy import func
+    from ml_models.risk import forecast
+
+    ticker = validate_supported_ticker(ticker)
+    prices = db.query(
+        StockPrice.date, StockPrice.ticker, StockPrice.close, StockPrice.high,
+        StockPrice.low, StockPrice.volume,
+        func.row_number().over(partition_by=StockPrice.ticker,
+                               order_by=StockPrice.date.desc()).label("rank")
+    ).filter(StockPrice.ticker.in_(SUPPORTED_TICKERS)).subquery()
+    rows = db.query(prices).filter(prices.c.rank <= 200).all()
+    try:
+        return forecast([tuple(row[:6]) for row in rows], ticker)
+    except (ValueError, OSError, xgb.core.XGBoostError) as exc:
+        raise HTTPException(503, detail="Risk model or aligned price history unavailable") from exc

@@ -18,13 +18,13 @@ export function PredictionFlow({ticker,intel,demo,failed}:Props){
       <h2>{direction?`Model leans ${direction}`:'Signal unavailable'}</h2>
       {confidence!=null&&direction&&<p>Model confidence <strong>{confidence.toFixed(2)}%</strong></p>}
       {!!model?.top_drivers?.length&&<ul>{model.top_drivers.map(driver=><li key={driver.feature}>{driver.feature.replaceAll('_',' ')} <strong>{driver.shap_impact>=0?'+':''}{driver.shap_impact.toFixed(4)} SHAP</strong></li>)}</ul>}
-      <p>Historical hit rate for the served model is unavailable.</p>
+      <p>Direction has shown no reliable advantage over always predicting up.</p>
     </dialog>
     <div className="forecast-copy">
-    <p className="eyebrow">{demo?'Demo signal':'Next-session signal'}{!demo&&intel?.as_of_date&&<> · Based on {intel.as_of_date} close</>}</p>
+    <p className="eyebrow">{demo?'Demo signal':'Experimental direction'}{!demo&&intel?.as_of_date&&<> · Based on {intel.as_of_date} close</>}</p>
     {direction?<h2>{ticker} leans {direction}{confidence!=null&&<> <span className="signal-number">({confidence.toFixed(2)}%)</span></>}.</h2>
       :failed||intel?<h2>{ticker} signal unavailable.</h2>:<div className="skeleton signal-skeleton" role="status" aria-label="Loading signal"/>}
-    <p>Model confidence describes this call. Historical hit rate for the served model is unavailable.</p>
+    <p>Model confidence describes this call. Direction has shown no reliable advantage over always predicting up.</p>
     </div>
   </section>;
 }
