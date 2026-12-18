@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from backend import main
 
@@ -47,16 +48,24 @@ def test_rate_limiter_uses_x_forwarded_for_and_read_write_limits(monkeypatch):
     monkeypatch.setattr(main, "redis_client", fake_redis)
     monkeypatch.setattr(main, "RATE_LIMIT_MAX_REQUESTS", 2)
 
-    # Same client IP via X-Forwarded-For hits 429 on 3rd read
+    # Uvicorn accepts forwarded headers only from the explicitly trusted proxy.
+    proxied = TestClient(ProxyHeadersMiddleware(main.app, trusted_hosts=["testclient", "10.0.0.1"]))
+    # Same client IP via trusted proxy hits 429 on 3rd read
     headers_a = {"X-Forwarded-For": "203.0.113.10, 10.0.0.1"}
-    assert client.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
-    assert client.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
-    res_429 = client.get("/api/stocks/AAPL/backtest", headers=headers_a)
+    assert proxied.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
+    assert proxied.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code in (200, 404)
+    res_429 = proxied.get("/api/stocks/AAPL/backtest", headers=headers_a)
     assert res_429.status_code == 429
 
     # Different client IP behind the same proxy still has its own bucket
     headers_b = {"X-Forwarded-For": "198.51.100.25, 10.0.0.1"}
-    assert client.get("/api/stocks/AAPL/backtest", headers=headers_b).status_code in (200, 404)
+    assert proxied.get("/api/stocks/AAPL/backtest", headers=headers_b).status_code in (200, 404)
+
+    # Untrusted direct connections cannot escape the limit by changing headers.
+    assert client.get("/api/stocks/AAPL/backtest", headers=headers_a).status_code == 200
+    assert client.get("/api/stocks/AAPL/backtest", headers=headers_b).status_code == 200
+    response = client.get("/api/stocks/AAPL/backtest", headers={"X-Real-IP": "192.0.2.7"})
+    assert response.status_code == 429
 
 
 def test_cors_allows_configured_origin_and_options_not_rate_limited():

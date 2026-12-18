@@ -8,6 +8,7 @@ import '@fontsource/inter/latin-600.css';
 import '@fontsource/inter/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import {PredictionFlow} from './components/PredictionFlow';
+import {RiskOutlook} from './components/RiskOutlook';
 import './style.css';
 
 const usd = (n?:number|null) => n==null ? '—' : new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n);
@@ -187,6 +188,7 @@ function App(){
           <div className="instrument-title"><div className="instrument-meta">{ticker} <span>/</span> NASDAQ <span>/</span> {sector}</div><h1>{name}</h1></div>
           <div className="instrument-price"><strong>{usd(latest?.close??intel?.latest_close)}</strong><span className={change==null?'':change>=0?'positive':'negative'}>{change!=null&&(change>=0?<ArrowUpRight size={15}/>:<ArrowDownRight size={15}/>)}{pct(change)}</span><small className={stale?'warning':''}>{stale?'Stale bar · ':''}Daily close · {date(priceDay,true)}</small></div>
         </section>
+        {mode==='live' && <RiskOutlook key={ticker} ticker={ticker} day={priceDay}/>}
         <PredictionFlow key={ticker+mode} ticker={ticker} intel={intel} demo={mode==="demo"} failed={!!current?.intelError}/>
         {mode==='live'&&current?.intelError&&<div className="fallback-banner"><span>The live signal is unavailable. Check the FastAPI connection or switch to demo data.</span><button onClick={()=>changeMode('demo')}>Switch to Demo data</button></div>}
         <nav className="tabs flex items-center" aria-label="Research view"><button aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>Overview</button><button aria-pressed={tab==='backtest'} onClick={()=>setTab('backtest')}>Backtest</button></nav>
@@ -197,7 +199,7 @@ function App(){
               {current?.historyError&&mode==='live'?<div className="empty">Price history is unavailable. Check that FastAPI is running.</div>:!bars?<div className="empty" role="status" aria-label="Loading price history"/>:<Chart key={ticker+mode+range} isDemo={mode==='demo'} points={rows} candles={chartStyle==='candles'}/>}
               <div className="chart-foot"><span><i/> {chartStyle==='candles'?'OHLC':'Close price'}</span><span><i/> Volume</span><span className="chart-unit">USD · Daily</span></div>
             </section>
-            <section className="card drivers"><div className="card-head"><div><h2>Model drivers</h2><p>Largest SHAP contributions</p></div><span title="SHAP values explain contributions to the model output." tabIndex={0} className="help"><CircleHelp size={18}/></span></div>
+            <section className="card drivers"><div className="card-head"><div><h2>Direction drivers</h2><p>Largest SHAP contributions</p></div><span title="SHAP values explain contributions to the model output." tabIndex={0} className="help"><CircleHelp size={18}/></span></div>
               {!drivers.length?<p className="empty small-empty">Feature contributions are unavailable.</p>:drivers.map(d=><div className="driver" key={d.feature}><span>{labels[d.feature]??d.feature}</span><div className="driver-track"><div className={d.shap_impact>=0?'up':'down'} style={{width:Math.min(100,Math.abs(d.shap_impact)/Math.max(.001,...drivers.map(x=>Math.abs(x.shap_impact)))*100)+'%'}}/></div><b >{d.shap_impact>=0?'+':''}{d.shap_impact.toFixed(4)}</b></div>)}
             </section>
           </div>
@@ -205,7 +207,7 @@ function App(){
             <div className="card-head"><div><h2>Market context</h2><p>Next trading session</p></div></div>
             {current?.intelError&&mode==='live'?<div className="empty small-empty">Intelligence is unavailable. Price history can still load independently.</div>:!intel?<div className="empty small-empty" role="status" aria-label="Loading intelligence"/>:<>
               <div className="signal-row"><span>News sentiment</span><b className={intel.nlp_sentiment_layer.is_stale?'warning':''}>{pending?'Processing':intel.nlp_sentiment_layer.status!=='AVAILABLE'?'Unavailable':intel.nlp_sentiment_layer.sentiment_score.toFixed(2)}</b><small>{pending?'Background analysis pending':intel.nlp_sentiment_layer.headline_count+' headlines · '+intel.nlp_sentiment_layer.method+(intel.nlp_sentiment_layer.is_stale?' · Stale':'')}</small></div>
-              <div className="signal-row"><span>Volume anomaly</span><b className={intel.statistical_anomaly_layer.is_anomaly?"warning":""}>{intel.statistical_anomaly_layer.is_anomaly==null?'Unavailable':intel.statistical_anomaly_layer.is_anomaly?'Elevated':'Normal'}</b><small>{intel.statistical_anomaly_layer.volume_z_score==null?'Z-score unavailable':intel.statistical_anomaly_layer.volume_z_score.toFixed(2)+' σ from rolling mean'}</small></div>
+              <div className="signal-row"><span>Observed volume anomaly</span><b className={intel.statistical_anomaly_layer.is_anomaly?"warning":""}>{intel.statistical_anomaly_layer.is_anomaly==null?'Unavailable':intel.statistical_anomaly_layer.is_anomaly?'Elevated':'Normal'}</b><small>{intel.statistical_anomaly_layer.volume_z_score==null?'Z-score unavailable':intel.statistical_anomaly_layer.volume_z_score.toFixed(2)+' σ from rolling mean'}</small></div>
             </>}
           </section>
         </div>:<section className="card backtest">

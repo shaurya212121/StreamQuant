@@ -1,6 +1,33 @@
 # StreamQuant
 
-StreamQuant is a research dashboard for six US equities: AAPL, AMZN, GOOGL, MSFT, NVDA, and TSLA. It combines daily price history, next-session direction signals, volume anomalies, and headline sentiment. The React dashboard shows model confidence, SHAP feature contributions, and saved backtests. The separate Streamlit dashboard also supports Alpaca paper trading.
+StreamQuant is a research dashboard for six US equities: AAPL, AMZN, GOOGL, MSFT, NVDA, and TSLA. It combines daily price history, expected absolute moves, volume spike probabilities, experimental direction signals, and headline sentiment. The React dashboard shows model confidence, SHAP feature contributions, and saved backtests. The separate Streamlit dashboard also supports Alpaca paper trading.
+
+## Next-session risk forecasts
+
+Open the React dashboard in Backend daily data mode. For each supported symbol, `GET /api/stocks/AAPL/risk` (replace AAPL with the ticker) returns the forecast for the session after `as_of_date`. Check this date before interpreting a forecast.
+
+- Ridge regression estimates the absolute close-to-close percentage move. A 1.5% estimate gives a magnitude without a sign.
+- XGBoost estimates the probability of volume exceeding the preceding 20 sessions' mean plus two sample standard deviations. The API returns the threshold in shares and all TreeSHAP impacts in log-odds. Add the impacts to `base_log_odds` and apply the sigmoid to recover the probability. The dashboard displays the largest three. The observed volume anomaly in Market context describes an existing bar.
+- Direction is experimental. The direction backtest measures a separate strategy. The risk forecasts do not control orders.
+
+### Historical evaluation
+
+The local archive covers December 2011 through December 14, 2026. Annual expanding windows used training-only scaling and earlier labels. Model selection used 2016–2020. Evaluation covered 8,964 stock sessions in 2021–2026, with a partial final year.
+
+| Target | Model | Historical reference | Relative error reduction |
+| --- | --- | --- | ---: |
+| Absolute movement | Ridge RMSE 1.7214 percentage points | Regression on 1/5/20-session moves, RMSE 1.7596 | 4.29% in mean squared error |
+| Volume spike | XGBoost Brier 0.06154 | Per-stock historical frequency, 0.06763 | 9.00% |
+| Volume spike | Same XGBoost | Volume-only logistic regression, 0.06257 | 1.64% |
+| Volume spike | Same XGBoost | Full logistic regression, 0.06226 | 1.15% |
+
+The last two comparisons are retrospective checks. For 370 estimates in the 20–25% band, the average forecast was 22.2% and 20% actually spiked. Absolute movement is a noisy volatility proxy. The six stocks were selected retrospectively and the evaluation years were reused across research questions. These results describe historical model runs. Prospective accuracy and profitability remain unverified.
+
+In a separate 8,958-call directional audit, always-up scored 52.10%. The development-selected shallow XGBoost scored 51.89% with 49.95% balanced accuracy. Expanded XGBoost tied always-up with 50.14% balanced accuracy. Exploratory LightGBM scored 52.14% with 50.19% balanced accuracy. No reliable direction advantage emerged.
+
+### Training and serving
+
+The API loads `ml_models/risk_models.json` once per process. Refit with `python -m ml_models.risk path/to/research-bars.csv` using an adjusted daily yfinance CSV with two column headers (field, ticker), a date index, and all six symbols. Restart FastAPI after replacing the artifact. The included refit uses labels through December 14, 2026. Daily ingestion supplies fresh inputs without retraining. Inference reads up to 200 rows per symbol and requires at least 80 aligned sessions, valid inputs, and a close on or after the training cutoff. Missing inputs return HTTP 503. Demo mode omits risk forecasts.
 
 ## How it works
 
@@ -21,7 +48,7 @@ flowchart LR
 
 - **Prices and features.** Celery Beat schedules daily ingestion at 4:15 p.m. New York time on weekdays. The worker fetches Yahoo Finance OHLCV bars, calculates features, validates records, and stores them in PostgreSQL. The dashboard reads the latest stored bar. Its as-of date reflects ingestion freshness.
 - **Sentiment and inference.** Celery runs FinBERT headline scoring in the background. FastAPI reads the saved sentiment and computes the XGBoost signal and SHAP contributions in the request path on an intelligence cache miss. Redis caches a standard intelligence response for 300 seconds, or 10 seconds while sentiment processing is pending.
-- **Request limits.** Redis implements a fixed-window limit of 30 requests per 60 seconds per client IP for non-exempt routes. The key uses the client address seen by FastAPI. With a reverse proxy, verify how distinct client addresses reach the app before interpreting results. Requests proceed when Redis is unavailable.
+- **Request limits.** Redis implements a fixed-window limit of 180 reads and 30 writes per 60 seconds per client IP for non-exempt routes. The key uses the client address seen by FastAPI. With a reverse proxy, verify how distinct client addresses reach the app before interpreting results. Requests proceed when Redis is unavailable.
 - **Paper orders.** Protected routes require a StreamQuant API key. The execution endpoint recomputes confluence and confidence on the server. Buy orders require a verified strong-buy signal and at least 65% model confidence. Keyword-fallback sentiment cannot qualify a buy. The execution lock operates within a single API process.
 
 ## Load testing
@@ -105,6 +132,8 @@ FastAPI serves interactive documentation at `/docs`.
    python -m celery -A backend.worker worker --loglevel=info --pool=solo
    python -m celery -A backend.worker beat --loglevel=info
    ```
+
+   For a hosted deployment using the daily GitHub Actions workflow, run a Celery worker continuously for API-triggered tasks, without Beat. Configure the repository `DATABASE_URL` secret for the scheduled job. Alternatively, run one standalone Celery Beat service and disable the scheduled workflow to avoid duplicate ingestion. Configure the API host's `FORWARDED_ALLOW_IPS` with the actual trusted reverse-proxy addresses or networks; forwarded headers from direct clients are ignored. Set `CORS_ALLOW_ORIGINS` to the deployed frontend origin and `VITE_API_BASE` to the HTTPS API origin when building the React frontend. Keep Alpaca credentials unset and `STREAMQUANT_KILL_SWITCH=true` on the public research deployment.
 
    Start the optional Streamlit dashboard with `streamlit run frontend/app.py`. [Docker Compose](docker-compose.yml) provides PostgreSQL, Redis, FastAPI, a single Celery worker with Beat, and Streamlit. Run the React app separately.
 

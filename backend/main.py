@@ -40,15 +40,7 @@ RATE_LIMIT_WINDOW_SECONDS = 60  # Time window (1 minute)
 
 
 def _get_client_ip(request: Request) -> str:
-    """Resolve client IP behind reverse proxies (Netlify/Vercel/Render/Nginx)."""
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
-            return first_ip
-    real_ip = request.headers.get("x-real-ip", "").strip()
-    if real_ip:
-        return real_ip
+    """Use the ASGI client address after Uvicorn's trusted proxy processing."""
     return request.client.host if request.client else "unknown"
 
 
@@ -1019,3 +1011,22 @@ def get_news_headlines(ticker: Optional[str] = None, limit: int = Query(5, ge=1,
         "headlines": []
     }
 
+
+@app.get("/api/stocks/{ticker}/risk")
+def get_risk(ticker: str, db: Session = Depends(get_db)):
+    """Forecast the session following the latest aligned close."""
+    from sqlalchemy import func
+    from ml_models.risk import forecast
+
+    ticker = validate_supported_ticker(ticker)
+    prices = db.query(
+        StockPrice.date, StockPrice.ticker, StockPrice.close, StockPrice.high,
+        StockPrice.low, StockPrice.volume,
+        func.row_number().over(partition_by=StockPrice.ticker,
+                               order_by=StockPrice.date.desc()).label("rank")
+    ).filter(StockPrice.ticker.in_(SUPPORTED_TICKERS)).subquery()
+    rows = db.query(prices).filter(prices.c.rank <= 200).all()
+    try:
+        return forecast([tuple(row[:6]) for row in rows], ticker)
+    except (ValueError, OSError, xgb.core.XGBoostError) as exc:
+        raise HTTPException(503, detail="Risk model or aligned price history unavailable") from exc

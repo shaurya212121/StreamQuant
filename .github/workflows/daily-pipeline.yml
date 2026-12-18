@@ -9,9 +9,20 @@ on:
 jobs:
   daily-pipeline:
     runs-on: ubuntu-latest
-    if: ${{ secrets.DATABASE_URL != '' }}
+    concurrency:
+      group: streamquant-daily-pipeline
+      cancel-in-progress: false
 
     steps:
+      - name: Check deployment configuration
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is required for daily ingestion." >&2
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -31,5 +42,5 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -c "from backend.data_engine import run_daily_pipeline; print(run_daily_pipeline())"
+          python -c "from backend.data_engine import run_daily_pipeline; result = run_daily_pipeline(); print(result); raise SystemExit(bool(result['failed']))"
           python ml_models/sentiment.py AAPL MSFT GOOGL AMZN NVDA TSLA
