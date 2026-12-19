@@ -282,6 +282,19 @@ def test_intelligence_ok_path(api):
     assert data["confluence_decision"]["signal"] != "UNAVAILABLE"
 
 
+def test_direction_signals_are_marked_experimental(api):
+    """The direction model did not beat always-up, so every signal carries that caveat."""
+    client, set_db, _ = api
+    set_db(full_history(), make_sentiment())
+
+    decision = client.get("/api/stocks/AAPL/intelligence").json()["confluence_decision"]
+    assert decision["experimental"] is True
+    assert "always-up" in decision["disclaimer"]
+
+    rows = client.get("/api/market/overview").json()
+    assert rows and all(row["signal_experimental"] is True for row in rows)
+
+
 # --- feature builder ----------------------------------------------------------
 
 def test_real_zero_rsi_is_not_replaced_with_50():

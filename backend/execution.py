@@ -35,6 +35,16 @@ else:
 
 logger = logging.getLogger("uvicorn.error")
 
+
+def kill_switch_engaged() -> bool:
+    """Order execution is off unless STREAMQUANT_KILL_SWITCH is explicitly false.
+
+    Failing safe means a deployment that forgets the setting cannot place orders.
+    """
+    value = os.getenv("STREAMQUANT_KILL_SWITCH", "").strip().lower()
+    return value not in ("false", "0", "no", "off")
+
+
 class AlpacaExecutionEngine:
     def __init__(self):
         # 1. Credential Resolution: standard Alpaca environment variables
@@ -303,8 +313,8 @@ class AlpacaExecutionEngine:
         Executes a paper market order based on server-verified model confluence.
         Thread-safe, pre-trade risk checked, and validated against market hours.
         """
-        # Guard 0: Emergency Kill Switch
-        if os.getenv("STREAMQUANT_KILL_SWITCH", "").strip().lower() in ("true", "1", "yes"):
+        # Guard 0: Emergency Kill Switch (engaged unless explicitly disabled)
+        if kill_switch_engaged():
             logger.critical("Trade rejected: Emergency Kill Switch (STREAMQUANT_KILL_SWITCH) is active.")
             return {
                 "success": False,

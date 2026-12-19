@@ -704,6 +704,10 @@ elif "SELL" in confluence_signal:
     st.error(f"⚠️ **UNIFIED CONFLUENCE DECISION: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
 else:
     st.info(f"⚖️ **UNIFIED CONFLUENCE DECISION: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
+st.caption(
+    intel_data.get("confluence_decision", {}).get("disclaimer")
+    or "Experimental: the direction model did not beat an always-up baseline in historical testing. Not investment advice."
+)
 
 # KPI Summary Cards
 latest = df.iloc[-1]

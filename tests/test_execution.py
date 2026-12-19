@@ -13,6 +13,12 @@ client = TestClient(app)
 AUTH_HEADERS = {"X-API-KEY": "test-secret-key-12345"}
 
 
+@pytest.fixture(autouse=True)
+def trading_enabled(monkeypatch):
+    """These tests exercise order logic, so they opt out of the default-on kill switch."""
+    monkeypatch.setenv("STREAMQUANT_KILL_SWITCH", "false")
+
+
 class TestTradeAuthentication:
     def test_missing_api_key_rejected(self):
         resp = client.post("/execute-trade", json={"symbol": "AAPL"})
@@ -179,6 +185,21 @@ class TestExecutionEngineGuards:
         assert res["success"] is False
         assert "Kill Switch" in res["error"]
         assert res["status_code"] == 503
+
+    @pytest.mark.parametrize("value", [None, "", "true", "TRUE", "1", "typo"])
+    def test_kill_switch_engaged_unless_explicitly_disabled(self, mock_engine, monkeypatch, value):
+        """A deployment that forgets or mistypes the setting must not place orders."""
+        if value is None:
+            monkeypatch.delenv("STREAMQUANT_KILL_SWITCH", raising=False)
+        else:
+            monkeypatch.setenv("STREAMQUANT_KILL_SWITCH", value)
+        mock_engine.client.submit_order = MagicMock()
+
+        res = mock_engine.execute_trade_signal(symbol="AAPL", signal="STRONG BUY", qty=1, sizing_mode="manual")
+
+        assert res["success"] is False
+        assert res["status_code"] == 503
+        mock_engine.client.submit_order.assert_not_called()
 
     def test_daily_loss_circuit_breaker(self, mock_engine):
         mock_engine.get_market_clock = MagicMock(return_value={"status": "online", "is_open": True})

@@ -207,6 +207,14 @@ def verify_api_key(x_api_key: Optional[str] = Header(None)):
 # Volume spikes beyond this many standard deviations are flagged as anomalies (all endpoints)
 ANOMALY_Z_THRESHOLD = 3.0
 
+# The direction model behind the BUY/SELL labels did not beat an "always up" baseline in
+# the 8,958-call audit (README). Labels are kept because order checks depend on them, but
+# every response that carries them is marked experimental.
+DIRECTION_SIGNAL_DISCLAIMER = (
+    "Experimental: the direction model did not beat an always-up baseline in historical "
+    "testing. Not investment advice."
+)
+
 # Feature order the models were trained on (ml_models/train_xgb.py). Only used if a
 # model file has no saved feature names; normally the model's own names are used.
 MODEL_FEATURES = [
@@ -650,7 +658,9 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
         "latest_close": round(float(latest_price.close), 2),
         "confluence_decision": {
             "signal": signal,
-            "summary": summary
+            "summary": summary,
+            "experimental": True,
+            "disclaimer": DIRECTION_SIGNAL_DISCLAIMER,
         },
         "ml_trend_layer": ml_layer,
         "statistical_anomaly_layer": {
@@ -925,6 +935,7 @@ def _unavailable_overview_row(sym: str, reason: str, price_fields: Optional[dict
         "dollar_change": None,
         "pct_change": None,
         "confluence_signal": "UNAVAILABLE",
+        "signal_experimental": True,
         "confidence_pct": None,
         "anomaly_alert": "Unavailable",
         "is_anomaly": None,
@@ -1010,6 +1021,7 @@ def _overview_row(sym: str, db: Session) -> dict:
         "reason": None,
         **price,
         "confluence_signal": signal,
+        "signal_experimental": True,
         "confidence_pct": confidence_pct,
         "anomaly_alert": f"🚨 Volume Spike ({vol_z:+.2f}σ)" if is_anomaly else f"Normal ({vol_z:+.2f}σ)",
         "is_anomaly": is_anomaly,

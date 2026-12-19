@@ -70,3 +70,44 @@ jobs:
         run: |
           pytest --verbose
 
+  # Build the same image the API host builds, and check the app imports inside it
+  # (catches files or packages missing from Dockerfile.api / requirements-api.txt).
+  api-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Dockerfile.api
+        run: docker build -f Dockerfile.api -t streamquant-api:ci .
+
+      - name: Import the app inside the image
+        run: |
+          docker run --rm \
+            -e DATABASE_URL=postgresql://ci:ci@localhost:5432/ci \
+            streamquant-api:ci \
+            python -c "import backend.main, ml_models.risk; print('API image imports OK')"
+
+  # Build the React site the way Netlify does (type check + Vite build).
+  web-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+

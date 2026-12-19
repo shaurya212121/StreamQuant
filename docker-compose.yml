@@ -1,5 +1,14 @@
+# Local development stack. Hosted deployments use Dockerfile.api for the API and the
+# GitHub Actions daily workflow for scheduled ingestion (see README).
+#
+#   docker compose up --build                          # postgres, redis, api, worker
+#   docker compose --profile streamlit up --build      # + optional Streamlit dashboard
+#   docker compose --profile scheduler up --build      # + Celery Beat (local schedule only)
+#
+# Run the React app separately from web/ (npm run dev).
+
 services:
-  
+
   postgres:
     image: postgres:15-alpine
     container_name: streamquant_postgres
@@ -15,32 +24,33 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: finsignal_redis
+    container_name: streamquant_redis
     restart: always
     command: redis-server --requirepass ${REDIS_PASSWORD:-streamquantredispass}
     ports:
       - "127.0.0.1:6379:6379"
 
+  # Same image and start command as the hosted API, so local runs catch Dockerfile problems
   api:
-    image: python:3.11-slim
+    build:
+      context: .
+      dockerfile: Dockerfile.api
     container_name: streamquant_api
     restart: always
-    working_dir: /app
-    volumes:
-      - .:/app
     environment:
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgrespassword@postgres:5432/streamquant}
       - REDIS_URL=${REDIS_URL:-redis://:streamquantredispass@redis:6379/0}
       - STREAMQUANT_API_KEY=${STREAMQUANT_API_KEY}
-    command: >
-      sh -c "pip install --no-cache-dir -r requirements.txt &&
-             uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+      - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-}
+      - STREAMQUANT_KILL_SWITCH=${STREAMQUANT_KILL_SWITCH:-true}
     depends_on:
       - postgres
       - redis
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
+  # Runs API-triggered tasks (sentiment, headlines). No --beat here: hosted ingestion is
+  # scheduled by GitHub Actions, and running both would import the same data twice.
   worker:
     image: python:3.11-slim
     container_name: streamquant_worker
@@ -52,15 +62,35 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgrespassword@postgres:5432/streamquant}
       - REDIS_URL=${REDIS_URL:-redis://:streamquantredispass@redis:6379/0}
     command: >
-      sh -c "pip install --no-cache-dir -r requirements.txt &&
-             celery -A backend.worker worker --beat --loglevel=info --concurrency=1"
+      sh -c "pip install --no-cache-dir -r requirements-worker.txt &&
+             celery -A backend.worker worker --loglevel=info --concurrency=1"
     depends_on:
       - postgres
       - redis
 
-  frontend:
+  # Optional: local market-close schedule. Do not run this against a database that the
+  # GitHub Actions daily workflow also updates.
+  scheduler:
+    profiles: ["scheduler"]
     image: python:3.11-slim
-    container_name: streamquant_frontend
+    container_name: streamquant_scheduler
+    restart: always
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      - REDIS_URL=${REDIS_URL:-redis://:streamquantredispass@redis:6379/0}
+    command: >
+      sh -c "pip install --no-cache-dir celery redis python-dotenv &&
+             celery -A backend.worker beat --loglevel=info"
+    depends_on:
+      - redis
+
+  # Optional legacy Streamlit dashboard. The React app in web/ is the main frontend.
+  streamlit:
+    profiles: ["streamlit"]
+    image: python:3.11-slim
+    container_name: streamquant_streamlit
     restart: always
     working_dir: /app
     volumes:
@@ -69,12 +99,12 @@ services:
       - STREAMQUANT_API_HOST=http://api:8000
       - STREAMQUANT_API_KEY=${STREAMQUANT_API_KEY}
     command: >
-      sh -c "pip install --no-cache-dir -r requirements.txt &&
+      sh -c "pip install --no-cache-dir streamlit plotly requests pandas numpy python-dotenv &&
              streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0"
     depends_on:
       - api
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
 
 volumes:
   pgdata:
