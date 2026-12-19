@@ -10,10 +10,13 @@ import pandas as pd
 from celery.result import AsyncResult
 import redis
 import json
+import logging
 import math
 import secrets
+import time
 from datetime import datetime, timezone
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from db.database import SessionLocal
@@ -27,6 +30,8 @@ from dotenv import load_dotenv
 # Explicitly load root .env file
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
+
+logger = logging.getLogger("streamquant.api")
 
 app = FastAPI(title="StreamQuant API", version="1.0")
 
@@ -44,27 +49,66 @@ def _get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+# Warn (once per process) when a forwarded client address arrives but Uvicorn did not
+# trust it. Behind a hosting proxy that means FORWARDED_ALLOW_IPS is wrong, and every
+# visitor is counted under the proxy's address, sharing a single rate-limit bucket.
+_proxy_warning_logged = False
+
+
+def _warn_if_forwarded_header_ignored(request: Request, client_ip: str) -> None:
+    global _proxy_warning_logged
+    if _proxy_warning_logged:
+        return
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if not forwarded_for:
+        return
+    forwarded_ips = {part.strip() for part in forwarded_for.split(",")}
+    if client_ip not in forwarded_ips:
+        _proxy_warning_logged = True
+        logger.warning(
+            "Received X-Forwarded-For from untrusted peer %s; rate limits count it as the client. "
+            "If this server runs behind a reverse proxy, set FORWARDED_ALLOW_IPS to the proxy's "
+            "addresses, otherwise all visitors share one rate-limit bucket.",
+            client_ip,
+        )
+
+
+# Log Redis failures at most once a minute so an outage is visible without flooding logs
+_REDIS_WARNING_INTERVAL_SECONDS = 60.0
+_last_redis_warning = float("-inf")
+
+
+def _check_rate_limit(rate_key: str) -> tuple[int, int]:
+    """Increment the fixed-window counter and return (count, ttl).
+
+    Uses the blocking Redis client, so the middleware runs it in a worker thread
+    to keep the event loop free while waiting on the network.
+    """
+    pipe = redis_client.pipeline()
+    pipe.incr(rate_key)
+    pipe.ttl(rate_key)
+    requests_count, ttl = pipe.execute()
+    if ttl == -1:
+        redis_client.expire(rate_key, RATE_LIMIT_WINDOW_SECONDS)
+        ttl = RATE_LIMIT_WINDOW_SECONDS
+    return requests_count, ttl
+
+
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     # Protect API and trading endpoints from burst/broker exhaustion while supporting high-frequency cached reads
+    global _last_redis_warning
     exempt_paths = {"/", "/docs", "/redoc", "/openapi.json"}
     if request.method != "OPTIONS" and request.url.path not in exempt_paths:
         client_ip = _get_client_ip(request)
+        _warn_if_forwarded_header_ignored(request, client_ip)
         is_write = request.method in {"POST", "PUT", "PATCH", "DELETE"}
         limit = RATE_LIMIT_WRITE_MAX_REQUESTS if is_write else RATE_LIMIT_MAX_REQUESTS
         bucket = "write" if is_write else "read"
         rate_key = f"rate_limit:{bucket}:{client_ip}"
 
         try:
-            # Atomic pipeline increment and TTL inspection
-            pipe = redis_client.pipeline()
-            pipe.incr(rate_key)
-            pipe.ttl(rate_key)
-            requests_count, ttl = pipe.execute()
-            if ttl == -1:
-                redis_client.expire(rate_key, RATE_LIMIT_WINDOW_SECONDS)
-                ttl = RATE_LIMIT_WINDOW_SECONDS
-
+            requests_count, ttl = await run_in_threadpool(_check_rate_limit, rate_key)
             if requests_count > limit:
                 return JSONResponse(
                     status_code=429,
@@ -73,9 +117,12 @@ async def rate_limit_middleware(request: Request, call_next):
                         "message": f"Rate limit exceeded ({limit} req/min). Try again in {max(1, ttl)} seconds."
                     }
                 )
-        except Exception:
-            # Fail-open: If Redis is down, don't block legitimate user traffic
-            pass
+        except Exception as exc:
+            # Fail-open: If Redis is down, don't block legitimate user traffic, but say so
+            now = time.monotonic()
+            if now - _last_redis_warning >= _REDIS_WARNING_INTERVAL_SECONDS:
+                _last_redis_warning = now
+                logger.warning("Rate limiter unavailable, allowing requests through: %s", exc)
 
     response = await call_next(request)
     return response

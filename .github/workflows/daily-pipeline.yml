@@ -41,6 +41,9 @@ jobs:
       - name: Run daily price ingestion and FinBERT sentiment
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # data_engine.py imports its siblings (cleaner, stock) as top-level modules,
+          # so backend/ must be on the import path. ci.yml checks this same command.
+          PYTHONPATH: backend
         run: |
           python -c "from backend.data_engine import run_daily_pipeline; result = run_daily_pipeline(); print(result); raise SystemExit(bool(result['failed']))"
           python ml_models/sentiment.py AAPL MSFT GOOGL AMZN NVDA TSLA

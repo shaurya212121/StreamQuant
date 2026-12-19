@@ -51,6 +51,15 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-cov httpx
 
+      - name: Check daily pipeline imports like the scheduled workflow
+        # Mirrors daily-pipeline.yml: run from the repo root with the same PYTHONPATH.
+        # The tests add backend/ to sys.path themselves, so they cannot catch this.
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/streamquant
+        run: |
+          python -c "from backend.data_engine import run_daily_pipeline"
+
       - name: Run Pytest Suite
         env:
           DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/streamquant
