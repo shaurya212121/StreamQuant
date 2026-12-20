@@ -36,3 +36,6 @@ plotly>=5.18.0
 
 # Load Testing & Benchmarking
 locust>=2.23.0
+
+# XNYS sessions for offline direction training and its regression tests
+exchange-calendars>=4.13.4,<5

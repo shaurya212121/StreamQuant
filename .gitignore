@@ -219,3 +219,20 @@ __marimo__/
 # ml_models/backtest_results/ is committed on purpose: the /api/stocks/{ticker}/backtest endpoint serves it
 generate_master_pdf.py
 StreamQuant_Architecture_Dossier.pdf
+
+# Local directional runs. Keep scripts, plans and curated documentation visible.
+.env.local
+.env.*.local
+/research_direction/*.csv
+/research_direction/*.svg
+/research_direction/local_temp.py
+/research_direction/fixtures/
+/research_direction/tmp*/
+/research_direction/eight/*.csv
+/research_direction/eight/*.json
+/research_direction/eight/*.svg
+/research_direction/eight/cache/
+/research_direction/eight/audit/
+/research_direction/eight/models/
+/research_direction/eight/backtest/
+/research_direction/.verification/

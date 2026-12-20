@@ -16,6 +16,7 @@ from xgboost import XGBClassifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+from ml_models.direction import check_bars
 from backend.data_engine import add_advanced_features, calculate_rsi, calculate_volume_zscore
 
 SYMBOLS = ['AAPL', 'AMZN', 'GOOGL', 'MSFT', 'NVDA', 'TSLA']
@@ -84,8 +85,8 @@ def report(scores, margin):
 
 
 def main(path):
-    bars = pd.read_csv(path, header=[0,1], index_col=0, parse_dates=True).sort_index()
-    assert bars.index.is_unique and bars.Close.notna().all().all()
+    bars = pd.read_csv(path, header=[0,1], index_col=0, parse_dates=True)
+    check_bars(bars, SYMBOLS)
     data = pd.concat([prepare(bars, s) for s in SYMBOLS]).sort_index()
     validation = {}
     for name in ['logistic', 'xgb', 'lightgbm']:

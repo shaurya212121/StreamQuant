@@ -14,13 +14,10 @@ from db.database import SessionLocal, engine
 from db.models import StockPrice, Base
 from cleaner import calculate_volume_zscore, handle_missing_values, prune_metadata_columns
 from stock import StockRecordSchema
+from ml_models.direction_features import FEATURE_COLUMNS
 
 logger = logging.getLogger("streamquant.data_engine")
 
-FEATURE_COLUMNS = [
-    "sma_ratio", "macd", "rsi", "daily_return", "volume_z_score",
-    "rolling_sharpe", "rolling_max_drawdown", "atr_20",
-]
 
 # Rolling means of exact zeros can come back as ~1e-17 instead of 0.0 because
 # pandas uses running sums; treat anything this small as zero.
@@ -98,7 +95,7 @@ def add_advanced_features(df):
     return df
 
 
-def fetch_and_prepare_data(ticker: str, period: str = "2y") -> pd.DataFrame:
+def fetch_and_prepare_data(ticker: str, period: str = "2y", *, strict=False) -> pd.DataFrame:
     print(f"Fetching data for {ticker}...")
     df = yf.download(
         ticker, period=period, interval="1d", multi_level_index=False
@@ -108,6 +105,12 @@ def fetch_and_prepare_data(ticker: str, period: str = "2y") -> pd.DataFrame:
         print(f"Error: No data found for ticker '{ticker}'.")
         return df
 
+    return prepare_bars(df, strict=strict)
+
+
+def prepare_bars(df: pd.DataFrame, *, strict=False) -> pd.DataFrame:
+    """Transform one ordered ticker with the ingestion formulas, without I/O."""
+    df = df.copy()
     # Safety fallback to ensure 1D column names
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
@@ -128,6 +131,12 @@ def fetch_and_prepare_data(ticker: str, period: str = "2y") -> pd.DataFrame:
 
     # 1a. Retain full OHLCV data required by PostgreSQL models & candlestick charting
     df = df[["date", "Open", "High", "Low", "Close", "Volume"]].copy()
+
+    if strict:
+        from ml_models.direction import check_sessions
+        check_sessions(df["date"])
+        if not np.isfinite(df[["Open", "High", "Low", "Close", "Volume"]]).all().all():
+            raise ValueError("Missing or invalid raw observations before cleaning")
 
     # 1b. Prune non-essential metadata
     df = prune_metadata_columns(df)

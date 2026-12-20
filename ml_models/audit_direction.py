@@ -1,4 +1,4 @@
-"""Offline directional audit. Run from the checkout with ../research-bars.csv."""
+"""Pass an adjusted CSV for the one-session audit. No args runs the legacy audit."""
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -9,8 +9,7 @@ from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
 
-OUT = Path('../../review/direction')
-OUT.mkdir(parents=True, exist_ok=True)
+OUT = Path(__file__).resolve().parents[1] / 'research_direction/eight/audit'
 BASIC = ['ret1','trend','macd_pct','atr_pct','rsi','z']
 RAW = ['ret1','trend','macd','atr','rsi','z','sharpe','drawdown']
 FULL = BASIC + ['ret5','ret20','ret60','gap','intraday','location','vol','vol_ratio',
@@ -73,10 +72,10 @@ def estimate(train, test, name):
         model = make_pipeline(StandardScaler(),LogisticRegression(C=.1))
     elif name.startswith('forest'):
         model = RandomForestClassifier(n_estimators=80,max_depth=5,min_samples_leaf=60,
-                                       n_jobs=2,random_state=42)
+                                       n_jobs=1,random_state=42)
     else:
         params = dict(n_estimators=30,max_depth=2,learning_rate=.05,min_child_weight=20,
-                      n_jobs=2,random_state=42)
+                      n_jobs=1,random_state=42)
         model = XGBClassifier(**params) if name.startswith('xgb') else LGBMClassifier(
             **params,num_leaves=4,verbosity=-1)
     return fit(model, BASIC if name.endswith('basic') else FULL,train,test)
@@ -136,7 +135,8 @@ def simulate(frame, name, cost):
                 drawdown=(wealth/wealth.cummax().clip(lower=1)-1).min(),changes=change.sum().sum())
 
 
-def audit(bars,horizon):
+def audit(bars,horizon, portfolio=True):
+    OUT.mkdir(parents=True, exist_ok=True)
     data = pd.concat([features(bars,s,horizon) for s in bars.Close]).sort_index()
     assert data.groupby(level=0).size().eq(6).all()
     out = walk(data)
@@ -161,14 +161,21 @@ def audit(bars,horizon):
         pd.DataFrame([dict(group=g,**metrics(rows,n)) for g,rows in test.groupby(groups)
                       for n in MODELS]).to_csv(OUT/f'{key}_{horizon}.csv',index=False)
     test.to_csv(OUT/f'predictions_{horizon}.csv')
-    if horizon==1:
+    if portfolio and horizon==1:
         trades = pd.DataFrame([simulate(test,n,c) for n in MODELS+['base'] for c in [0,.0005,.001]])
         print(trades[trades.model.isin([winner,'base','original10','original50'])].round(4))
         trades.to_csv(OUT/'trading.csv',index=False)
 
 
 if __name__=='__main__':
-    bars = pd.read_csv('../research-bars.csv',header=[0,1],index_col=0,parse_dates=True)
-    assert bars.index.is_monotonic_increasing and bars.index.is_unique
-    for horizon in (1,5):
-        audit(bars,horizon)
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ml_models.direction import check_bars
+    path = sys.argv[1] if len(sys.argv)>1 else '../research-bars.csv'
+    bars = pd.read_csv(path,header=[0,1],index_col=0,parse_dates=True)
+    check_bars(bars, ['AAPL', 'AMZN', 'GOOGL', 'MSFT', 'NVDA', 'TSLA'])
+    if len(sys.argv) > 1:
+        audit(bars, 1, portfolio=False)
+    else:
+        for horizon in (1, 5):
+            audit(bars, horizon)
