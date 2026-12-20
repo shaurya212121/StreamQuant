@@ -269,9 +269,9 @@ def confluence_decision(
 
     if is_bullish and news_score > 0.15 and not is_anomaly:
         if not is_verified_finbert:
-            return "CAUTIOUS BUY", "Technical trend is Bullish, but sentiment is unverified (lexicon fallback). Strong buy suppressed."
+            return "CAUTIOUS BUY", "Technical trend is Bullish, but sentiment is unverified (lexicon fallback). Evidence is limited."
         if is_sentiment_stale:
-            return "CAUTIOUS BUY (STALE SENTIMENT)", "Technical trend is Bullish, but news sentiment is older than 3 days. Strong buy suppressed."
+            return "CAUTIOUS BUY (STALE SENTIMENT)", "Technical trend is Bullish, but news sentiment is older than 3 days. Evidence is limited."
         if not has_high_confidence:
             return "CAUTIOUS BUY", f"Technical trend is Bullish, but model confidence ({confidence_pct:.1f}%) is below 65% threshold."
         return "STRONG BUY", "Technical trend is Bullish with supportive FinBERT sentiment and stable liquidity."
@@ -327,6 +327,31 @@ def get_stock_data(ticker: str, limit: int = Query(30, ge=1, le=500), db: Sessio
     return {"ticker": ticker, "data": records}
 
 # FLAW #11 FIX: Non-blocking DB lookup for FinBERT Sentiment
+def worker_enabled() -> bool:
+    return os.getenv("ENABLE_CELERY", "false").strip().lower() == "true"
+
+
+def queue_sentiment(ticker: str) -> bool:
+    if not worker_enabled():
+        return False
+    try:
+        run_batch_sentiment.delay(ticker)
+        return True
+    except Exception:
+        logger.warning("Could not queue sentiment for %s", ticker)
+        return False
+
+
+def research_signal(signal: str) -> str:
+    if "BUY" in signal:
+        return "EXPERIMENTAL UPWARD LEAN"
+    if "SELL" in signal:
+        return "EXPERIMENTAL DOWNWARD LEAN"
+    if signal == "NEUTRAL / HOLD":
+        return "NEUTRAL"
+    return signal
+
+
 @app.get("/api/sentiment/{ticker}")
 def get_stock_sentiment(ticker: str, db: Session = Depends(get_db)):
     """
@@ -344,16 +369,10 @@ def get_stock_sentiment(ticker: str, db: Session = Depends(get_db)):
     )
     
     if not record:
-        # Trigger background calculation if missing, but do not block the thread
-        try:
-            run_batch_sentiment.delay(ticker)
-        except Exception as e:
-            print(f"[SENTIMENT BROKER WARNING] Celery broker unreachable: {e}")
-        raise HTTPException(
-            status_code=404, 
-            detail=f"Sentiment data not yet computed for {ticker}. Background job triggered."
-        )
-        
+        queued = queue_sentiment(ticker)
+        detail = "Background analysis queued." if queued else "No analysis available for this close."
+        raise HTTPException(status_code=404, detail=f"Sentiment unavailable for {ticker}. {detail}")
+
     return {
         "ticker": ticker,
         "sentiment_score": record.sentiment_score,
@@ -369,6 +388,8 @@ def get_stock_sentiment(ticker: str, db: Session = Depends(get_db)):
 def refresh_stock_sentiment(ticker: str):
     """Manually push a symbol to the Celery queue for an out-of-cycle ML sentiment update."""
     clean = validate_supported_ticker(ticker)
+    if not worker_enabled():
+        raise HTTPException(status_code=503, detail="Background tasks are disabled.")
     task = run_batch_sentiment.delay(clean)
     return {
         "message": f"Background sentiment analysis triggered for {clean}.",
@@ -465,6 +486,8 @@ def get_task_status(task_id: str):
     """
     Check the live status and result of any background Celery ML task.
     """
+    if not worker_enabled():
+        raise HTTPException(status_code=503, detail="Background tasks are disabled.")
     task_result = AsyncResult(task_id, app=celery_app)
     
     response = {
@@ -492,7 +515,7 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
     Used by both the GET /intelligence API route and POST /execute-trade validation.
     """
     ticker = validate_supported_ticker(ticker)
-    cache_key = f"intelligence:{ticker}"
+    cache_key = f"intelligence:{worker_enabled()}:{ticker}"
 
     # 1. Check Upstash Redis Cache First (< 10ms response)
     if use_cache:
@@ -597,22 +620,18 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
             "status": "AVAILABLE"
         }
     else:
-        # Trigger background Celery calculation if missing (fail-safe)
-        try:
-            run_batch_sentiment.delay(ticker)
-        except Exception as e:
-            print(f"[SENTIMENT BROKER WARNING] Celery broker unreachable: {e}")
-        sent_method = "pending"
+        queued = queue_sentiment(ticker)
+        sent_method = "pending" if queued else "unavailable"
         sentiment_data = {
             "sentiment_score": 0.0,
             "positive_prob": 0.33,
             "negative_prob": 0.33,
             "neutral_prob": 0.34,
             "headline_count": 0,
-            "method": "pending",
+            "method": sent_method,
             "age_days": 0,
             "is_stale": False,
-            "status": "PROCESSING_IN_BACKGROUND"
+            "status": "PROCESSING_IN_BACKGROUND" if queued else "UNAVAILABLE"
         }
 
     # 9. Compute Unified Confluence Signal (Combining ML + NLP + Volume)
@@ -691,7 +710,11 @@ def compute_unified_intelligence_data(ticker: str, db: Session, use_cache: bool 
 @app.get("/api/stocks/{ticker}/intelligence")
 def get_unified_stock_intelligence(ticker: str, db: Session = Depends(get_db)):
     """API Gateway endpoint exposing unified cross-layer intelligence."""
-    return compute_unified_intelligence_data(ticker, db)
+    result = compute_unified_intelligence_data(ticker, db)
+    decision = result["confluence_decision"]
+    internal = decision["signal"]
+    public = {**decision, "signal": research_signal(internal), "paper_buy_eligible": internal == "STRONG BUY"}
+    return {**result, "confluence_decision": public}
 
 
 class TradeRequest(BaseModel):
@@ -870,7 +893,7 @@ def get_market_overview(db: Session = Depends(get_db)):
     Returns overview grid data for all 6 tickers (AAPL, MSFT, GOOGL, AMZN, NVDA, TSLA) side-by-side:
     Ticker | Latest Price | 1-Day Change ($ and %) | AI Confluence Signal | Confidence % | Anomaly Alert
     """
-    cache_key = "market_overview_all_tickers"
+    cache_key = "market_overview_research_v2"
     try:
         cached = redis_client.get(cache_key)
         if cached:
@@ -1020,7 +1043,7 @@ def _overview_row(sym: str, db: Session) -> dict:
         "status": "OK",
         "reason": None,
         **price,
-        "confluence_signal": signal,
+        "confluence_signal": research_signal(signal),
         "signal_experimental": True,
         "confidence_pct": confidence_pct,
         "anomaly_alert": f"🚨 Volume Spike ({vol_z:+.2f}σ)" if is_anomaly else f"Normal ({vol_z:+.2f}σ)",
@@ -1049,19 +1072,24 @@ def get_news_headlines(ticker: Optional[str] = None, limit: int = Query(5, ge=1,
     except Exception:
         pass
 
+    unavailable = {"ticker": clean_ticker or "ALL", "status": "UNAVAILABLE", "count": 0, "headlines": []}
+    if not worker_enabled():
+        return unavailable
+
     # Trigger asynchronous background refresh at most once per cooldown window
     cooldown_key = f"headlines_refresh_cooldown:{clean_ticker or 'ALL'}:{limit}"
     should_enqueue = True
     try:
         should_enqueue = bool(redis_client.set(cooldown_key, "1", nx=True, ex=120))
     except Exception:
-        should_enqueue = False
+        return unavailable
 
     if should_enqueue:
         try:
             refresh_news_headlines_task.delay(clean_ticker, limit)
         except Exception as e:
-            print(f"[HEADLINES] Celery background refresh trigger notice: {e}")
+            logger.warning("Could not queue headlines")
+            return unavailable
 
     return {
         "ticker": clean_ticker or "ALL",

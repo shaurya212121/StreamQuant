@@ -174,7 +174,8 @@ def test_cors_allows_configured_origin_and_options_not_rate_limited():
 
 @patch("backend.main.refresh_news_headlines_task.delay")
 @patch("backend.main.redis_client")
-def test_headlines_cache_miss_does_not_scrape_synchronously(mock_redis, mock_delay):
+def test_headlines_cache_miss_does_not_scrape_synchronously(mock_redis, mock_delay, monkeypatch):
+    monkeypatch.setenv("ENABLE_CELERY", "true")
     mock_redis.get.return_value = None
     mock_redis.set.return_value = True
 

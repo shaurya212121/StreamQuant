@@ -315,6 +315,7 @@ def test_nan_feature_counts_as_missing():
 def test_intelligence_queues_missing_sentiment_and_returns_response(api, monkeypatch):
     client, set_db, _ = api
     set_db([make_price()])
+    monkeypatch.setenv("ENABLE_CELERY", "true")
     queued = []
     monkeypatch.setattr(main.run_batch_sentiment, "delay", queued.append)
 
@@ -325,3 +326,23 @@ def test_intelligence_queues_missing_sentiment_and_returns_response(api, monkeyp
     assert data["status"] == "OK"
     assert data["nlp_sentiment_layer"]["status"] == "PROCESSING_IN_BACKGROUND"
     assert queued == ["AAPL"]
+
+
+def test_daily_only_mode(api, monkeypatch):
+    monkeypatch.delenv("ENABLE_CELERY", raising=False)
+    client, set_db, _ = api
+    set_db([make_price()])
+    queued = []
+    monkeypatch.setattr(main.run_batch_sentiment, "delay", queued.append)
+    monkeypatch.setattr(main.refresh_news_headlines_task, "delay", lambda *args: queued.append(args))
+    assert client.get("/api/sentiment/AAPL").status_code == 404
+    assert client.get("/api/news/headlines?ticker=AAPL").json()["status"] == "UNAVAILABLE"
+    data = client.get("/api/stocks/AAPL/intelligence").json()
+    assert data["nlp_sentiment_layer"]["status"] == "UNAVAILABLE"
+    assert not queued
+
+
+def test_public_direction_labels():
+    assert main.research_signal("STRONG BUY") == "EXPERIMENTAL UPWARD LEAN"
+    assert main.research_signal("STRONG SELL") == "EXPERIMENTAL DOWNWARD LEAN"
+    assert main.research_signal("NEUTRAL / HOLD") == "NEUTRAL"

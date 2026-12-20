@@ -442,13 +442,13 @@ if overview_data:
             
         # Confluence Signal Badge
         sig = str(item.get("confluence_signal") or "UNAVAILABLE")
-        if "STRONG BUY" in sig:
+        if "UPWARD" in sig:
             badge_class = "badge-buy-strong"
             sig_icon = "🟢"
         elif "BUY" in sig:
             badge_class = "badge-buy-cautious"
             sig_icon = "🔷"
-        elif "STRONG SELL" in sig:
+        elif "DOWNWARD" in sig:
             badge_class = "badge-sell-strong"
             sig_icon = "🔴"
         elif "SELL" in sig:
@@ -671,7 +671,10 @@ with sig_col2:
 
 with sig_col3:
     sent_score = sentiment_layer.get("sentiment_score", 0.0)
-    if sent_score > 0.15:
+    if sentiment_layer.get("status") != "AVAILABLE":
+        pending = sentiment_layer.get("status") == "PROCESSING_IN_BACKGROUND"
+        st.info("News sentiment processing" if pending else "News sentiment unavailable")
+    elif sent_score > 0.15:
         st.markdown(f"""
             <div style="background: linear-gradient(135deg, #064e3b, #047857); border-radius: 10px; padding: 18px; border-left: 5px solid #10b981;">
                 <p style="color: #6ee7b7; font-size: 11px; margin: 0; font-weight: 700; letter-spacing: 1px;">📰 NEWS SENTIMENT (FinBERT)</p>
@@ -698,12 +701,12 @@ with sig_col3:
 
 # Confluence Banner
 st.markdown("<br>", unsafe_allow_html=True)
-if "BUY" in confluence_signal:
-    st.success(f"🎯 **UNIFIED CONFLUENCE DECISION: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
-elif "SELL" in confluence_signal:
-    st.error(f"⚠️ **UNIFIED CONFLUENCE DECISION: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
+if "UPWARD" in confluence_signal:
+    st.success(f"🎯 **Research signal: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
+elif "DOWNWARD" in confluence_signal:
+    st.error(f"⚠️ **Research signal: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
 else:
-    st.info(f"⚖️ **UNIFIED CONFLUENCE DECISION: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
+    st.info(f"⚖️ **Research signal: {confluence_signal}** (Confidence: {confidence}%) — _{confluence_summary}_")
 st.caption(
     intel_data.get("confluence_decision", {}).get("disclaimer")
     or "Experimental: the direction model did not beat an always-up baseline in historical testing. Not investment advice."
@@ -865,7 +868,7 @@ with tab_execution:
         if "manual" in sizing_mode:
             shares_qty = st.number_input("Share Count:", min_value=1.0, value=10.0, step=1.0)
 
-        is_executable = (confluence_signal == "STRONG BUY")
+        is_executable = bool(intel_data.get("confluence_decision", {}).get("paper_buy_eligible"))
         button_label = f"⚡ Execute BUY for {active_sym}" if is_executable else f"🔒 Execute Order ({confluence_signal})"
 
         trigger_order = st.button(button_label, type="primary", use_container_width=True, disabled=not is_executable)

@@ -42,6 +42,7 @@ services:
       - REDIS_URL=${REDIS_URL:-redis://:streamquantredispass@redis:6379/0}
       - STREAMQUANT_API_KEY=${STREAMQUANT_API_KEY}
       - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-}
+      - ENABLE_CELERY=true
       - STREAMQUANT_KILL_SWITCH=${STREAMQUANT_KILL_SWITCH:-true}
     depends_on:
       - postgres
