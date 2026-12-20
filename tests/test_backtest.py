@@ -18,7 +18,8 @@ from ml_models import backtest  # noqa: E402
 def _fake_yahoo(n_days=1260, seed=3):
     rng = np.random.default_rng(seed)
     close = 100 * np.cumprod(1 + rng.normal(0.0004, 0.018, n_days))
-    idx = pd.date_range("2021-10-25", periods=n_days, freq="B", name="Date")
+    import exchange_calendars as xc
+    idx = xc.get_calendar("XNYS", start="2021-10-25", end="2028-01-01").sessions[:n_days].rename("Date")
     return pd.DataFrame({
         "Open": close * 0.998, "High": close * 1.01, "Low": close * 0.99,
         "Close": close, "Volume": rng.integers(20_000_000, 80_000_000, n_days),

@@ -25,6 +25,8 @@ The last two comparisons are retrospective checks. For 370 estimates in the 20–2
 
 In a separate 8,958-call directional audit, always-up scored 52.10%. The development-selected shallow XGBoost scored 51.89% with 49.95% balanced accuracy. Expanded XGBoost tied always-up with 50.14% balanced accuracy. Exploratory LightGBM scored 52.14% with 50.19% balanced accuracy. No reliable direction advantage emerged.
 
+A later [eight-feature reconstruction](research_direction/eight/README.md) evaluated 8,958 calls on refreshed history. Corrected XGBoost scored 52.23% versus 52.10% for always-up. Balanced accuracy was 50.33%, ROC-AUC was 0.4906, UP recall was 95.56% and DOWN recall was 5.10%. The paired 95% interval for the accuracy difference was -0.30 to +0.57 percentage points. GOOGL and MSFT still had all-UP years. These results describe historical refits. The deployed model files and archived backtests remain unchanged. See [research setup and export destinations](research_direction/README.md).
+
 ### Training and serving
 
 The API loads `ml_models/risk_models.json` once per process. Refit with `python -m ml_models.risk path/to/research-bars.csv` using an adjusted daily yfinance CSV with two column headers (field, ticker), a date index, and all six symbols. Restart FastAPI after replacing the artifact. The included refit uses labels through December 14, 2026. Daily ingestion supplies fresh inputs without retraining. Inference reads up to 200 rows per symbol and requires at least 80 aligned sessions, valid inputs, and a close on or after the training cutoff. Missing inputs return HTTP 503. Demo mode omits risk forecasts.

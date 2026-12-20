@@ -2,7 +2,7 @@
 StreamQuant Out-of-Sample Backtest Engine
 ==========================================
 Strict 70% Train / 30% Unseen Test split with 0.05% trade slippage.
-Produces honest, uncontaminated performance metrics and equity curves.
+Purges overlapping targets at the holdout and early-stopping boundaries.
 
 Data Source: yfinance (no DB dependency for backtesting). Features come from the
 same pipeline the live system uses (backend/data_engine.py), so the backtest
@@ -12,9 +12,9 @@ Note: this trains its own model on the first 70% of the window, so it measures
 the modelling approach out-of-sample, not the deployed model files.
 
 Output:
-  ml_models/backtest_results/{TICKER}_backtest_metrics.json
-  ml_models/backtest_results/{TICKER}_equity_curve.csv
-  ml_models/backtest_results/all_tickers_summary.json
+  research_direction/eight/backtest/{TICKER}_backtest_metrics.json
+  research_direction/eight/backtest/{TICKER}_equity_curve.csv
+  research_direction/eight/backtest/all_tickers_summary.json
 """
 
 import sys
@@ -28,7 +28,6 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-import xgboost as xgb
 from sklearn.metrics import accuracy_score, precision_score, f1_score
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -36,6 +35,8 @@ sys.path.insert(0, str(ROOT_DIR))
 # data_engine uses top-level imports (cleaner, stock), so backend/ must be on sys.path
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 from data_engine import FEATURE_COLUMNS, fetch_and_prepare_data as _fetch_production_features  # noqa: E402
+
+from ml_models import direction
 
 logger = logging.getLogger("streamquant.backtest")
 
@@ -49,20 +50,11 @@ TRADING_DAYS_PER_YEAR = 252
 RISK_FREE_RATE_ANNUAL = 0.045    # 4.5% annualized risk-free rate
 INITIAL_CAPITAL = 10_000.0       # $10,000 starting capital
 
-RESULTS_DIR = Path(__file__).resolve().parent / "backtest_results"
+RESULTS_DIR = ROOT_DIR / "research_direction/eight/backtest"
 
 TICKERS = ["AAPL", "AMZN", "GOOGL", "MSFT", "NVDA", "TSLA"]
 
-MODEL_PARAMS = dict(
-    n_estimators=200,
-    learning_rate=0.03,
-    max_depth=4,
-    subsample=0.8,
-    colsample_bytree=0.8,
-    random_state=42,
-    eval_metric="logloss",
-    early_stopping_rounds=15,
-)
+MODEL_PARAMS = direction.PARAMS
 
 
 def _git_commit() -> Optional[str]:
@@ -115,17 +107,17 @@ class BacktestMetrics:
 def fetch_and_prepare_data(ticker: str, period: str = DATA_PERIOD) -> pd.DataFrame:
     """OHLCV + all 8 features, computed by the live ingestion pipeline (backend/data_engine.py)."""
     logger.info("Fetching %s data from yfinance (%s) ...", ticker, period)
-    df = _fetch_production_features(ticker, period=period)
+    df = _fetch_production_features(ticker, period=period, strict=True)
     if df.empty:
         raise ValueError(f"No data returned from yfinance for {ticker}")
     return df
 
 
-def run_backtest(ticker: str) -> tuple[BacktestMetrics, pd.DataFrame]:
+def run_backtest(ticker: str, *, bars=None) -> tuple[BacktestMetrics, pd.DataFrame]:
     """
     Execute a strict out-of-sample backtest for the given ticker.
 
-    1. Fetch all historical data from yfinance
+    1. Use supplied frozen bars or fetch data from yfinance
     2. Engineer target (next-day direction)
     3. Split 70% train / 30% test chronologically (NO shuffle)
     4. Train XGBoost on train set ONLY
@@ -136,51 +128,22 @@ def run_backtest(ticker: str) -> tuple[BacktestMetrics, pd.DataFrame]:
     logger.info("Running OOS backtest for %s ...", ticker)
 
     # ── 1. Load & Prepare Data ───────────────────────────────────────
-    df = fetch_and_prepare_data(ticker)
+    if bars is None:
+        df = fetch_and_prepare_data(ticker)
+    else:
+        from data_engine import prepare_bars
+        df = prepare_bars(bars, strict=True)
     if len(df) < 100:
         raise ValueError(f"Insufficient data for {ticker}: only {len(df)} rows")
 
     # ── 2. Engineer Target ───────────────────────────────────────────
-    df["tomorrow_close"] = df["close"].shift(-1)
-    # The last bar has no "tomorrow"; leave its label NaN so it is dropped, instead of
-    # (NaN > close) silently becoming 0 = "price went down"
-    df["price_went_up"] = (df["tomorrow_close"] > df["close"]).astype(float)
-    df.loc[df["tomorrow_close"].isna(), "price_went_up"] = np.nan
-    clean_df = df.dropna(subset=["price_went_up"] + FEATURE_COLS).copy()
-    clean_df["price_went_up"] = clean_df["price_went_up"].astype(int)
-    clean_df = clean_df.reset_index(drop=True)
-
-    # ── 3. Strict 70/30 Chronological Split ──────────────────────────
+    clean_df = direction.labeled(df)
     split_idx = int(len(clean_df) * TRAIN_RATIO)
-    train_df = clean_df.iloc[:split_idx]
     test_df = clean_df.iloc[split_idx:].copy()
-
-    X_train = train_df[FEATURE_COLS]
-    y_train = train_df["price_went_up"]
-    X_test = test_df[FEATURE_COLS]
-    y_test = test_df["price_went_up"]
-
-    logger.info(
-        "[%s] Train: %d rows (%s to %s) | Test: %d rows (%s to %s)",
-        ticker, len(train_df),
-        str(train_df["date"].iloc[0])[:10], str(train_df["date"].iloc[-1])[:10],
-        len(test_df),
-        str(test_df["date"].iloc[0])[:10], str(test_df["date"].iloc[-1])[:10]
-    )
-
-    # ── 4. Train Model on Train Set ONLY ─────────────────────────────
-    model = xgb.XGBClassifier(**MODEL_PARAMS)
-
-    # Use last 20% of train set as validation for early stopping
-    val_split = int(len(X_train) * 0.80)
-    model.fit(
-        X_train.iloc[:val_split], y_train.iloc[:val_split],
-        eval_set=[(X_train.iloc[val_split:], y_train.iloc[val_split:])],
-        verbose=False
-    )
-
-    # ── 5. Generate Predictions on UNSEEN Test Set ───────────────────
-    test_df.loc[:, "prediction"] = model.predict(X_test)
+    train_df = direction.before(clean_df, test_df)
+    model, trace = direction.fit(train_df)
+    test_df["prediction"] = model.predict(test_df[FEATURE_COLS])
+    y_test = test_df.price_went_up
 
     # Classification metrics
     y_pred = test_df["prediction"].values
@@ -281,9 +244,9 @@ def run_backtest(ticker: str) -> tuple[BacktestMetrics, pd.DataFrame]:
         train_period_start=str(train_df["date"].iloc[0])[:10],
         train_period_end=str(train_df["date"].iloc[-1])[:10],
         train_days=len(train_df),
-        data_period=DATA_PERIOD,
+        data_period=DATA_PERIOD if bars is None else "frozen",
         features=list(FEATURE_COLS),
-        model_params=dict(MODEL_PARAMS),
+        model_params=dict(MODEL_PARAMS, selected_rounds=trace["rounds"]),
         slippage_pct=SLIPPAGE_PCT,
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         git_commit=_git_commit(),
@@ -297,23 +260,24 @@ def run_backtest(ticker: str) -> tuple[BacktestMetrics, pd.DataFrame]:
     return metrics, equity_df
 
 
-def export_results(ticker: str, metrics: BacktestMetrics, equity_df: pd.DataFrame):
-    """Write metrics JSON and equity curve CSV to backtest_results/."""
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+def export_results(ticker: str, metrics: BacktestMetrics, equity_df: pd.DataFrame, *, output=None):
+    """Write metrics JSON and equity curve CSV to the isolated backtest directory."""
+    output = RESULTS_DIR if output is None else Path(output)
+    output.mkdir(parents=True, exist_ok=True)
 
     # Export metrics JSON (allow_nan=False: fail loudly rather than write invalid JSON)
-    metrics_path = RESULTS_DIR / f"{ticker}_backtest_metrics.json"
+    metrics_path = output / f"{ticker}_backtest_metrics.json"
     with open(metrics_path, "w") as f:
         json.dump(asdict(metrics), f, indent=2, allow_nan=False)
     logger.info("Exported metrics -> %s", metrics_path)
 
     # Export equity curve CSV
-    curve_path = RESULTS_DIR / f"{ticker}_equity_curve.csv"
+    curve_path = output / f"{ticker}_equity_curve.csv"
     equity_df.to_csv(curve_path, index=False)
     logger.info("Exported equity curve -> %s", curve_path)
 
 
-def run_all_backtests():
+def run_all_backtests(*, output=RESULTS_DIR):
     """Run backtest for all 6 tickers and export clean results."""
     print("\n" + "=" * 60)
     print("  StreamQuant Out-of-Sample Backtest Engine")
@@ -325,7 +289,7 @@ def run_all_backtests():
     for ticker in TICKERS:
         try:
             metrics, equity_df = run_backtest(ticker)
-            export_results(ticker, metrics, equity_df)
+            export_results(ticker, metrics, equity_df, output=output)
             all_metrics[ticker] = metrics
 
             print(f"\n--- {ticker} (OOS: {metrics.test_period_start} -> {metrics.test_period_end}) ---")
@@ -341,8 +305,8 @@ def run_all_backtests():
 
     # Export combined summary
     if all_metrics:
-        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-        summary_path = RESULTS_DIR / "all_tickers_summary.json"
+        output.mkdir(parents=True, exist_ok=True)
+        summary_path = output / "all_tickers_summary.json"
         summary = {t: asdict(m) for t, m in all_metrics.items()}
         with open(summary_path, "w") as f:
             json.dump(summary, f, indent=2, allow_nan=False)
@@ -356,4 +320,10 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s"
     )
-    run_all_backtests()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--application-output", action="store_true",
+                        help="Replace the API backtest files instead of writing research results")
+    args = parser.parse_args()
+    output = Path(__file__).parent / "backtest_results" if args.application_output else RESULTS_DIR
+    run_all_backtests(output=output)
