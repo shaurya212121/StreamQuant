@@ -1,0 +1,32 @@
+.tabs{flex-wrap:wrap;row-gap:0}
+.lab{border-top:1px solid var(--line);padding:24px 0;font-variant-numeric:tabular-nums}
+.lab-head,.choices{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.lab-head{justify-content:space-between;margin-bottom:20px}
+.lab-head h2{font:clamp(30px,3vw,42px) var(--display);margin-top:10px}
+.lab small,.lab p,.labels{font:12px/1.6 var(--mono);color:var(--muted)}
+.lab small{display:block}.lab p{margin:16px 0}.lab p.warning{color:var(--warning)}
+.choices{gap:6px;margin-bottom:22px}.choices button{font:12px var(--mono);border-radius:20px;padding:7px 14px}
+.choices button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+.rank,.ledger{display:grid;align-items:center;gap:5%;padding:16px 12px;border-bottom:1px solid var(--line);grid-template-columns:1fr 1.4fr 1.4fr}
+.rank.active{background:var(--surface);box-shadow:inset 2px 0 var(--accent)}
+.lab b,.ledger{font:15px var(--mono)}
+.track{background:var(--line);margin-top:8px}
+.lab i{display:block;height:5px;background:var(--series)}
+.rank>div:last-child i,.actual i{background:var(--benchmark)}
+.ledger{grid-template-columns:1fr 2fr 1fr .5fr;gap:3%;font-size:13px}
+.lab .labels{font:12px var(--mono);padding-block:10px}
+.key,.pair{color:var(--series)}.pair{display:flex;align-items:center;gap:10px;line-height:1.7}.pair span{min-width:6ch}.pair i{flex-shrink:1}
+.lab .actual{color:var(--benchmark)}
+@media(max-width:650px){
+.tabs{gap:0 12px;font-size:12px}
+.rank,.ledger{padding:12px 3px;gap:2%;font-size:11px}
+.rank small,.pair i{display:none}.ledger{grid-template-columns:1.3fr .9fr 1.2fr .6fr}
+.lab .labels,.ledger small{font-size:10px}.lab b{font-size:13px}
+}
+.history-mode{margin:18px 0}
+.history-mode button{border-radius:4px;padding:10px 14px}
+.scores,.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.scores{border-block:1px solid var(--line);padding:16px 0}
+.scores b{display:block;color:var(--accent);font-size:clamp(17px,2vw,26px);margin-top:6px}
+.pager{margin:20px 0}.pager button:disabled{opacity:.45;cursor:default}
+@media(max-width:520px){.history-mode button{font-size:11px;padding:9px 6px}.scores{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:end;gap:6px}.scores b{font-size:15px}}

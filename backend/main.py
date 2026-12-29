@@ -1102,18 +1102,16 @@ def get_news_headlines(ticker: Optional[str] = None, limit: int = Query(5, ge=1,
 @app.get("/api/stocks/{ticker}/risk")
 def get_risk(ticker: str, db: Session = Depends(get_db)):
     """Forecast the session following the latest aligned close."""
-    from sqlalchemy import func
-    from ml_models.risk import forecast
+    from backend.tracking import inputs, forecast
 
     ticker = validate_supported_ticker(ticker)
-    prices = db.query(
-        StockPrice.date, StockPrice.ticker, StockPrice.close, StockPrice.high,
-        StockPrice.low, StockPrice.volume,
-        func.row_number().over(partition_by=StockPrice.ticker,
-                               order_by=StockPrice.date.desc()).label("rank")
-    ).filter(StockPrice.ticker.in_(SUPPORTED_TICKERS)).subquery()
-    rows = db.query(prices).filter(prices.c.rank <= 200).all()
     try:
-        return forecast([tuple(row[:6]) for row in rows], ticker)
+        return forecast(inputs(db), ticker)
     except (ValueError, OSError, xgb.core.XGBoostError) as exc:
         raise HTTPException(503, detail="Risk model or aligned price history unavailable") from exc
+
+
+@app.get("/api/stocks/{ticker}/forecast-history")
+def forecast_history(ticker: str, db: Session = Depends(get_db)):
+    from backend.tracking import history
+    return history(db, validate_supported_ticker(ticker))

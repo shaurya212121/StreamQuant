@@ -1,3 +1,7 @@
+import {Compare,Ledger} from './components/Research';
+const views=['overview','backtest','compare','tracking'] as const;
+const names=['Overview','Backtest','Compare','Forecast vs actual'];
+const getView=()=>views.find(v=>v===new URLSearchParams(location.search).get('view'))??'overview';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowDownRight, ArrowUpRight, CircleHelp, CandlestickChart, Search, X } from 'lucide-react';
@@ -109,7 +113,14 @@ function Sparkline({bars}:{bars?:Bar[]}){
 function App(){
   const getTicker=()=>{const value=new URLSearchParams(location.search).get('ticker');return symbols.includes(value as Symbol)?value as Symbol:'AAPL';};
   const [ticker,setTicker]=useState<Symbol>(getTicker);
-  const [tab,setTab]=useState<'overview'|'backtest'>(new URLSearchParams(location.search).get('view')==='backtest'?'backtest':'overview');
+  const [tab,setTab]=useState(getView);
+  function switchView(view:typeof tab){
+    const url=new URL(location.href);
+    url.searchParams.set('view',view);
+    history.pushState(null,'',url);
+    setTab(view);
+  }
+
   const [range,setRange]=useState(60);
   const [chartStyle,setChartStyle]=useState<'candles'|'line'>('candles');
   const [query,setQuery]=useState('');
@@ -122,7 +133,7 @@ function App(){
   const [overview,setOverview]=useState<Overview[]>([]);
   const [stock,setStock]=useState<{ticker:Symbol;bars?:Bar[];intel?:Intelligence;backtest?:Backtest;historyError?:boolean;intelError?:boolean;backtestError?:boolean}>();
   const fixture=useMemo(()=>demo(ticker),[ticker]);
-  useEffect(()=>{const handle=()=>setTicker(getTicker());window.addEventListener('popstate',handle);return()=>window.removeEventListener('popstate',handle);},[]);
+  useEffect(()=>{const handle=()=>{setTicker(getTicker());setTab(getView());};window.addEventListener('popstate',handle);return()=>window.removeEventListener('popstate',handle);},[]);
   useEffect(()=>{
     if(mode!=='live') return;
     const controller=new AbortController();
@@ -188,11 +199,17 @@ function App(){
           <div className="instrument-title"><div className="instrument-meta">{ticker} <span>/</span> NASDAQ <span>/</span> {sector}</div><h1>{name}</h1></div>
           <div className="instrument-price"><strong>{usd(latest?.close??intel?.latest_close)}</strong><span className={change==null?'':change>=0?'positive':'negative'}>{change!=null&&(change>=0?<ArrowUpRight size={15}/>:<ArrowDownRight size={15}/>)}{pct(change)}</span><small className={stale?'warning':''}>{stale?'Stale bar · ':''}Daily close · {date(priceDay,true)}</small></div>
         </section>
+        {(tab==='overview'||tab==='backtest') && <>
         {mode==='live' && <RiskOutlook key={ticker} ticker={ticker} day={priceDay}/>}
         <PredictionFlow key={ticker+mode} ticker={ticker} intel={intel} demo={mode==="demo"} failed={!!current?.intelError}/>
         {mode==='live'&&current?.intelError&&<div className="fallback-banner"><span>The live signal is unavailable. Check the FastAPI connection or switch to demo data.</span><button onClick={()=>changeMode('demo')}>Switch to Demo data</button></div>}
-        <nav className="tabs flex items-center" aria-label="Research view"><button aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>Overview</button><button aria-pressed={tab==='backtest'} onClick={()=>setTab('backtest')}>Backtest</button></nav>
-        {tab==='overview'?<div className="research-grid">
+        </>}
+        <nav className="tabs flex items-center" aria-label="Research view">
+          {views.map((view,i)=><button key={view} aria-pressed={tab===view} onClick={()=>switchView(view)}>{names[i]}</button>)}
+        </nav>
+        {tab==='compare'?<Compare key={mode} ticker={ticker} sample={mode==='demo'}/>:
+         tab==='tracking'?<Ledger key={mode} ticker={ticker} sample={mode==='demo'}/>:
+         tab==='overview'?<div className="research-grid">
           <div className="overview-main">
             <section className="card chart-card">
               <div className="card-head"><div><h2>{ticker} <span className="chart-title-divider">/</span> Price history</h2><p>Daily OHLC and trading volume</p></div><div className="chart-controls flex flex-wrap items-center justify-end gap-2"><div className="chart-modes flex gap-1" aria-label="Chart style"><button aria-label="Candlestick chart" title="Candlesticks" aria-pressed={chartStyle==='candles'} onClick={()=>setChartStyle('candles')}><CandlestickChart size={16}/></button><button aria-label="Line chart" title="Line chart" aria-pressed={chartStyle==='line'} onClick={()=>setChartStyle('line')}><Activity size={16}/></button></div><div className="ranges" aria-label="Chart range">{[[5,'1W'],[22,'1M'],[60,'3M'],[126,'6M']].map(([n,label])=><button key={n} aria-pressed={range===n} onClick={()=>setRange(Number(n))}>{label}</button>)}</div></div></div>
