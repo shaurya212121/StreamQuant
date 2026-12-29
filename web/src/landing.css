@@ -62,3 +62,16 @@
 
 
 .masthead .nav-actions .primary:last-child{color:var(--bg)}
+
+/* Scroll-driven particle story */
+.landing-story .hero{min-height:92svh;background:none}
+.landing-story .hero h1{font-size:min(7.5vw,118px);white-space:nowrap}
+.landing-story .hero h1 em{color:#98e2bd}
+.signal-stage{display:flex;justify-content:flex-start;padding:7vh 6vw;min-height:64svh;align-items:center}
+.signal-stage .hero-signal{width:min(420px,100%)}
+.landing-story .ribbon-fallback{background:#050908}
+.landing-story .ribbon-canvas canvas{mask-image:none}
+@media(max-width:850px),(max-aspect-ratio: 28/25){
+.landing-story .hero{display:flex;align-items:flex-end;padding-top:47svh}
+.landing-story .hero h1{font-size:13vw}
+}

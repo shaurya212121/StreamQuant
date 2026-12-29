@@ -89,7 +89,7 @@ function Landing(){
     <header className="masthead">
       <a className="brand" href="/"><Mark/>StreamQuant</a>
       <nav aria-label="Main navigation"><a href="#outlook">Signals</a><a href="#method">How it works</a><a href={research+'&view=backtest'}>Backtest</a>{docsUrl&&<a href={docsUrl} target={docsUrl.startsWith('http')?'_blank':undefined} rel={docsUrl.startsWith('http')?'noreferrer':undefined}>Docs</a>}</nav>
-      <div className="nav-actions">{healthy&&<span className="health">API online</span>}<a className="primary" href={research}>Enter dashboard <ArrowUpRight size={15}/></a></div>
+      <div className="nav-actions">{healthy&&<span className="health">API online</span>}<a className="primary" href={research}>Enter Research <ArrowUpRight size={15}/></a></div>
     </header>
     <main className="landing-story">
       <div className="ribbon-fallback" aria-hidden="true"/>
@@ -97,11 +97,11 @@ function Landing(){
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
           <p className="pill">Open research project · {symbols.length} tickers</p>
-          <h1 id="hero-title">Stock signals you can <em>check.</em></h1>
-          <p>StreamQuant shows next-session stock direction, the model’s confidence, and the evidence behind it.</p>
-          <div className="hero-actions"><a className="primary" href={research}>Enter dashboard <ArrowUpRight size={17}/></a><a className="ghost" href="#method">How it works <ArrowDown size={16}/></a></div>
+          <h1 id="hero-title">Stream<em>Quant</em></h1>
+          <p>Explore next-session price swings, unusual trading volume and the evidence behind each forecast.</p>
+          <div className="hero-actions"><a className="primary" href={research}>Enter Research <ArrowUpRight size={17}/></a><a className="ghost" href="#method">How it works <ArrowDown size={16}/></a></div>
         </div>
-        <aside className="hero-signal">
+        </section><section className="signal-stage"><aside className="hero-signal">
           <div className="result-top"><span className="micro">NVDA / Next-session signal</span>{heroDemo&&<span className="demo-label">DEMO</span>}</div>
           <h2>{directionFor(heroSignal)??'Signal unavailable'}</h2>
           {heroSignal&&<><p className="confidence"><b>{heroSignal.ml_trend_layer.confidence_pct?.toFixed(2)??'—'}%</b> model confidence</p><dl className="run-log"><div><dt>Input close</dt><dd>{heroSignal.as_of_date}</dd></div><div><dt>Volume</dt><dd>{heroSignal.statistical_anomaly_layer.is_anomaly==null?'Unavailable':heroSignal.statistical_anomaly_layer.is_anomaly?'Anomaly':'Typical'}</dd></div><div><dt>Sentiment</dt><dd>{heroSignal.nlp_sentiment_layer.status==='AVAILABLE'?(heroSignal.nlp_sentiment_layer.is_stale?'Stale':'Available'):heroSignal.nlp_sentiment_layer.status==='PROCESSING_IN_BACKGROUND'?'Processing':'Unavailable'}</dd></div></dl></>}
@@ -146,7 +146,7 @@ function Landing(){
         <div className="volume-bars" role="img" aria-label={volume?.bars.map(bar=>bar.date+': '+bar.volume+' shares').join(', ')||'Session volume unavailable'}>{volume?.bars.map((bar,i)=><span key={bar.date} className={i===volume.bars.length-1?'latest':''} style={{height:Math.max(3,bar.volume/maxVolume*100)+'%'}} title={bar.date+' · '+bar.volume.toLocaleString()+' shares'}/>)}</div>
       </section>
     </main>
-    <footer className="landing-footer"><span>Research output, not financial advice.</span><a className="primary" href={research}>Enter dashboard <ArrowUpRight size={16}/></a></footer>
+    <footer className="landing-footer"><span>Research output, not financial advice.</span><a className="primary" href={research}>Enter Research <ArrowUpRight size={16}/></a></footer>
     <div ref={pointer} className="pointer-ring" aria-hidden="true" hidden/>
   </>;
 }
